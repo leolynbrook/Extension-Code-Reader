@@ -1,0 +1,1998 @@
+/* =====================================================================
+   Companion — Claude-styled side panel stylesheet.
+
+   ONE consumer: sidepanel.html (the extension page). The in-page floating
+   button inlines its own CSS inside content.js (FAB_CSS) — this file is no
+   longer fetched into pages, and is no longer web-accessible (SEC-FIX:
+   web_accessible_resources removed from the manifest; the stale FAB rule
+   block that lived here has been deleted with it).
+
+   THEME MODEL
+     • Panel tokens live on :root (light, default) and :root[data-theme="dark"].
+       The theme attribute is set on <html> by sidepanel.js (persisted).
+
+   Animation policy: transform / opacity only (compositor-friendly); all of it
+   is disabled under prefers-reduced-motion at the bottom.
+   ===================================================================== */
+
+/* ---- Panel theme: LIGHT (default) ---------------------------------- */
+:root {
+  color-scheme: light;
+
+  --bg:            #FAF9F5;  /* warm off-white */
+  --text:          #141413;  /* deep charcoal, never pure black */
+  --text-muted:    #73726B;
+  --text-faint:    #A5A39B;
+
+  --border:        #E8E6DC;
+  --divider:       #E8E6DC;
+
+  --surface:       #FFFFFF;  /* input field */
+  --surface-2:     #F4F2EA;  /* code bg / inline code */
+  --surface-hover: #F0EEE5;
+
+  --code-bg:       #F4F2EA;
+  --code-border:   #E8E6DC;
+
+  --accent:        #D97757;  /* Anthropic coral */
+  --accent-hover:  #C6633F;
+  --accent-soft:   rgba(217, 119, 87, 0.14);
+  --danger:        #BC4B3C;
+  --dot:           rgba(20, 20, 19, 0.05);  /* empty-state dotted backdrop (light) */
+
+  /* Syntax tokens (light) */
+  --tok-keyword:   #A23F2B;
+  --tok-string:    #3D7A4E;
+  --tok-number:    #9A6A00;
+  --tok-comment:   #A5A39B;
+
+  --shadow:        0 1px 2px rgba(20,20,19,.06), 0 12px 32px rgba(20,20,19,.10);
+  /* Feature 1: composer "lift" — a soft UPWARD shadow (negative offset). Light: a faint,
+     pulled-in feather (understated for the narrow panel). Paired with the existing hairline. */
+  --composer-lift: 0 -6px 16px -10px rgba(20, 20, 19, 0.10);
+
+  /* THEME: small floating chrome (tooltip, retry banner, confirm-hover lift) —
+     per-theme because a black drop shadow tuned for warm white is invisible
+     against near-black; the dark block redefines it deeper and wider. */
+  --shadow-pop:      0 4px 14px -6px rgba(20, 20, 19, 0.22);
+  /* THEME: modal scrims — one value can't serve both modes (0.4 black barely
+     separates a dark dialog from a dark page). strong = mic prompt's heavier focus. */
+  --backdrop:        rgba(20, 20, 19, 0.40);
+  --backdrop-strong: rgba(20, 19, 18, 0.55);
+  --success:         #2F9E44;  /* THEME: Smart-Copy "copied ✓" flash */
+
+  --font-sans:  "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Lora", Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, "Times New Roman", serif;
+  --font-mono:  "Fira Code", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* TYPE & RHYTHM: one reading-comfort vocabulary for the response surface. Line-heights
+     are generous on purpose — in a narrow panel, air between lines reads as premium, not
+     sparse. The prose size is a gentle clamp whose MINIMUM equals today's size, so the
+     narrow default never shrinks while a widened (resizable) side panel scales up a touch;
+     the rem term + page zoom keep OS/browser text-scaling honest. The measure caps line
+     length once the panel is wide. (Theme-independent: defined once; dark inherits.) */
+  --lh-tight: 1.3;   /* short headings within a response */
+  --lh-base:  1.7;   /* response prose + long-form reading (was 1.72 assistant / 1.6 user) */
+  --lh-code:  1.5;   /* monospace code — a hair tighter than prose, still breathing */
+  --lh-ui:    1.55;  /* compact UI / meta text */
+  --fs-prose: clamp(15.5px, 0.62rem + 1.1vw, 17px); /* AI response body — never below today's 15.5px */
+  --fs-ui:    0.875rem; /* ~14px — user text / UI body, in rem so OS text-scaling applies */
+  --measure:  66ch;  /* max reading measure once the panel is widened */
+
+  /* SHAPE & SPACING: the canonical radius + spacing scales. The panel already clusters on
+     these (radii 6/8/10/12/pill; margins/paddings on a 4-step rhythm); NAMING the steps lets
+     new work reference the scale instead of a one-off number — the #1 guard against drift.
+     (Theme-independent: defined once; dark inherits.) */
+  --r-xs:   6px;   /* inline code, small chips */
+  --r-sm:   8px;   /* fields, icon buttons, thumbnails */
+  --r-md:  10px;   /* code cards, menus, inputs */
+  --r-lg:  12px;   /* suggestion cards, larger surfaces */
+  --r-pill: 999px; /* pills, dots, toggles */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* UI-POLISH: ONE motion vocabulary. Every transition/animation below reads from
+     this four-step duration scale + three easing curves, so the whole panel moves
+     with a single rhythm and future feel-tweaks are one-line edits.
+       fast  — pointer feedback: hovers, presses, icon swaps, tooltips
+       base  — state changes: reveals, chevrons, menus, toasts, exits
+       slow  — surfaces arriving: modals, banner, skeleton dissolve, theme fade
+       grand — one-time entrances: messages, empty state, modal depth-dim
+     (Theme-independent: defined once on :root; dark inherits.) */
+  --t-fast:  120ms;
+  --t-base:  200ms;
+  --t-slow:  300ms;
+  --t-grand: 400ms;
+  --ease-out:    cubic-bezier(0.22, 1, 0.36, 1);   /* decisive arrive, soft settle — entrances/reveals */
+  --ease-inout:  cubic-bezier(0.65, 0, 0.35, 1);   /* symmetric — state changes & exits */
+  --ease-bounce: cubic-bezier(0.34, 1.4, 0.44, 1); /* slight overshoot — confirm pop only */
+
+  /* BTN: ONE press vocabulary — every :active rule below reads one of these three
+     instead of a hard-coded scale. Deliberately size-proportional: a 28px icon
+     needs visible compression to register, while the same scale on a full-width
+     row reads as a lurch. (Theme-independent; dark inherits.) */
+  --press-icon: scale(0.92);  /* compact icon targets (≤30px) */
+  --press:      scale(0.97);  /* standard buttons (pills, primaries) */
+  --press-row:  scale(0.99);  /* full-width rows / cards */
+}
+
+/* ---- Panel theme: DARK --------------------------------------------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg:            #141413;  /* deep charcoal */
+  --text:          #FAF9F5;
+  --text-muted:    #A3A29B;
+  --text-faint:    #6E6D67;
+
+  --border:        #333333;
+  --divider:       #2A2A28;
+
+  --surface:       #1E1E1C;
+  --surface-2:     #1C1C1A;
+  --surface-hover: #262623;
+
+  --code-bg:       #1C1C1A;
+  --code-border:   #333333;
+
+  --accent:        #D97757;
+  --accent-hover:  #E08A6E;
+  --accent-soft:   rgba(217, 119, 87, 0.18);
+  --danger:        #E0796A;
+  --dot:           rgba(250, 249, 245, 0.05);  /* empty-state dotted backdrop (dark) */
+
+  --tok-keyword:   #E0997B;
+  --tok-string:    #9DD0A6;
+  --tok-number:    #D9B779;
+  --tok-comment:   #6E6D67;
+
+  --shadow:        0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(0,0,0,.5);
+  /* Feature 1 (dark): a near-invisible dark upward shadow reads poorly, so favor a faint
+     light-side TOP edge (inset light line) + a soft dark depth shadow underneath it. */
+  --composer-lift: inset 0 1px 0 rgba(250, 249, 245, 0.05), 0 -8px 20px -12px rgba(0, 0, 0, 0.55);
+
+  /* THEME: floating chrome + scrims need different physics on near-black —
+     a deeper, wider shadow to register at all, and a heavier scrim so an open
+     dialog still separates from the page behind it. */
+  --shadow-pop:      0 6px 18px -4px rgba(0, 0, 0, 0.55);
+  --backdrop:        rgba(0, 0, 0, 0.55);
+  --backdrop-strong: rgba(0, 0, 0, 0.68);
+  --success:         #3DA85A;  /* lifted a step for contrast on dark surfaces */
+}
+
+/* Shared spinner rotation — used by the retry banner, key-validation status and
+   snippet spinners. (Named scs-spin historically; kept for the JS that relies on it.) */
+@keyframes scs-spin { to { transform: rotate(360deg); } }
+
+/* =====================================================================
+   PANEL (extension page)
+   ===================================================================== */
+
+* { box-sizing: border-box; }
+/* `hidden` must always win, even over class rules that set display (e.g. flex). */
+[hidden] { display: none !important; }
+
+/* POLISH: branded text selection — a calm accent wash instead of the grey browser default.
+   The 26% tint keeps selected text readable in both themes, so no forced text color. */
+::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale; /* stabilize bold-font antialiasing during a live theme swap */
+  text-rendering: optimizeLegibility;
+  accent-color: var(--accent); /* POLISH: native controls (checkbox/range/etc.) follow the brand accent */
+  caret-color: var(--accent);  /* POLISH: the text-insertion caret in the composer + key fields is on-brand */
+}
+/* Fluid theme fade — enabled only after first paint so load never animates. */
+body.theme-ready { transition: background-color var(--t-slow) ease, color var(--t-slow) ease; }
+
+/* THEME-SWAP SYNC: inline text + syntax tokens otherwise snap to the new theme
+   colour instantly while <body> fades over 0.3s — which reads as bold text and
+   numbers "flickering" out of sync. Give them the SAME 0.3s colour transition so
+   the whole tree repaints in lockstep, at the same millisecond as the body.
+   • Only the transition is added — the actual theme hex values are untouched
+     (deliberately NO `color: inherit`, which would override link/token colours).
+   • `[class^="tok-"]` covers the syntax highlighter (keywords, strings, NUMBERS).
+   • Bare `span` is intentionally excluded so this can't clobber the `transition`
+     on functional spans (e.g. the switch `.knob`, which transitions transform). */
+body.theme-ready :is(p, strong, b, em, i, a, code, li, h1, h2, h3, h4, h5, h6),
+body.theme-ready [class^="tok-"] {
+  transition: color var(--t-slow) ease, background-color var(--t-slow) ease; /* matches <body>'s 0.3s */
+}
+
+/* THEME-SWAP SYNC (2): the settings dialog is literally open when the theme
+   switch is flipped, and code cards are the largest themed surfaces in the
+   thread — both previously snapped to the new palette while <body> faded (the
+   same desync fixed for inline text above). Safe set only: none of these have a
+   competing background/border transition (their hover feedback is child- or
+   animation-based), so the lockstep fade can't slow any pointer response. */
+body.theme-ready .modal,
+body.theme-ready .card.code-card,
+body.theme-ready .code-head,
+body.theme-ready .code-pre {
+  transition: background-color var(--t-slow) ease, border-color var(--t-slow) ease, color var(--t-slow) ease;
+}
+
+/* Primary content wrapper. Holds the column layout the <body> used to, and
+   scales + blurs behind an open modal for a faux-3D depth hierarchy. */
+.app-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  transition: transform var(--t-grand) var(--ease-out), filter var(--t-grand) var(--ease-out); /* softer modal-depth */
+}
+.app-shell.content-dimmed { transform: scale(0.98); filter: blur(1px); }
+
+
+/* Auto-retry banner — fixed to the very top, slides down on a network drop. */
+.retry-banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 80;
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 14px;
+  background: var(--surface); color: var(--text);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-pop); /* THEME: was one-value black — near-invisible on dark */
+  font-size: 12.5px; font-weight: 500;
+  transform: translateY(-100%); /* parked off-screen until .show */
+  transition: transform var(--t-slow) var(--ease-out);
+}
+.retry-banner.show { transform: translateY(0); }
+.retry-spinner {
+  flex: none; width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+}
+/* Animate ONLY while the banner is shown — the banner stays in the DOM (parked
+   off-screen via transform), so an unconditional infinite spin would run forever. */
+.retry-banner.show .retry-spinner { animation: scs-spin 0.7s linear infinite; }
+.retry-cancel {
+  margin-left: auto; flex: none;
+  border: 0; background: none; color: var(--text-muted);
+  font-size: 17px; line-height: 1; cursor: pointer; padding: 0 2px;
+}
+.retry-cancel:hover { color: var(--text); }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.prompt:focus-visible, .field:focus-visible { outline: none; }
+
+/* ---- Header --------------------------------------------------------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--divider);
+}
+/* The brand (logo + title) is a clickable "back to chat" control. */
+.brand {
+  display: flex; align-items: center; gap: 9px;
+  cursor: pointer; border-radius: 8px;
+  -webkit-user-select: none; user-select: none;
+}
+.brand:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.logo { width: 22px; height: 22px; display: block; flex: none; transition: transform var(--t-base) var(--ease-out); }
+.brand:hover .logo { transform: scale(1.08) rotate(-4deg); }
+.brand:active .logo { transform: scale(0.94); }
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.actions { display: flex; align-items: center; gap: 2px; }
+
+
+/* Minimalist icon buttons: muted, soften in on hover, press in on click. */
+.icon-btn {
+  -webkit-appearance: none; appearance: none;
+  display: inline-grid; place-items: center;
+  border: 0; background: none; cursor: pointer;
+  padding: 7px; border-radius: 8px;
+  color: var(--text-muted);
+  opacity: 0.85;
+  transition: opacity var(--t-fast) ease, color var(--t-fast) ease, background var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.icon-btn:hover { opacity: 1; color: var(--text); background: var(--surface-hover); transform: translateY(-1px); }
+.icon-btn:active { transform: translateY(0) var(--press-icon); } /* BTN: shared press token */
+.icon-btn:disabled { cursor: not-allowed; }
+.icon-btn:disabled:hover { background: none; transform: none; }
+.icon-btn svg { width: 18px; height: 18px; display: block; }
+
+/* Theme toggle: moon in light mode, sun in dark mode.
+   NOTE: `.icon-btn svg { display:block }` above is specificity (0,1,1), so the
+   sun-hiding rule must be at least (0,2,0) or the sun leaks in alongside the moon
+   in light mode. `.icon-btn .i-sun` matches that and still loses (correctly, by
+   source order) to the later dark-mode rule. */
+.icon-btn .i-sun { display: none; }
+:root[data-theme="dark"] .i-moon { display: none; }
+:root[data-theme="dark"] .i-sun { display: block; }
+
+/* ---- Thread --------------------------------------------------------- */
+
+.thread {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scroll-behavior: smooth; /* smooth jump-to-latest / scrollIntoView; per-token auto-scroll uses scrollTop= and stays instant */
+  -webkit-overflow-scrolling: touch; /* momentum scrolling */
+  will-change: transform; /* promote the feed to its own GPU layer for scroll */
+  display: flex;
+  flex-direction: column;
+}
+
+.empty {
+  margin: 0 auto;
+  max-width: min(360px, 100%);
+  padding: clamp(24px, 6vh, 56px) 14px 28px;
+  text-align: center;
+  animation: empty-in var(--t-grand) var(--ease-out) both;
+  /* subtle dotted backdrop (themed via --dot), echoing the reference design */
+  background-image: radial-gradient(var(--dot) 1px, transparent 1.5px);
+  background-size: 18px 18px;
+}
+.empty-logo {
+  width: 42px; height: 42px;
+  margin: 0 auto 14px;
+  filter: drop-shadow(0 6px 16px var(--accent-soft));
+}
+.empty-logo svg { width: 100%; height: 100%; display: block; }
+.empty-title { margin: 0 0 6px; font-size: 16px; font-weight: 600; color: var(--text); }
+.empty-sub { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.55; }
+
+/* Empty-state suggestion cards (icon + bold title + muted subtitle). Themed via tokens (dark/
+   light automatic), tactile hover, and a staggered fade-up entrance. Clicking one sends it. */
+.suggestions { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 18px; }
+.suggestion {
+  display: flex; align-items: center; gap: 11px;
+  width: 100%; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); color: var(--text);
+  cursor: pointer; text-align: left; font: inherit;
+  transition: border-color var(--t-fast) ease, background var(--t-fast) ease,
+              transform var(--t-base) var(--ease-out), box-shadow var(--t-base) var(--ease-out);
+  /* `backwards` fill shows the from-state during the stagger delay (no pre-flash) and reverts to
+     base afterward, so the hover lift still applies. */
+  animation: suggestion-in var(--t-slow) var(--ease-out) backwards;
+}
+.suggestion:nth-child(1) { animation-delay: 30ms; }
+.suggestion:nth-child(2) { animation-delay: 80ms; }
+.suggestion:nth-child(3) { animation-delay: 130ms; }
+.suggestion:nth-child(4) { animation-delay: 180ms; }
+.suggestion:nth-child(5) { animation-delay: 230ms; }
+.suggestion:hover { border-color: var(--accent); background: var(--surface-hover); transform: translateY(-2px); box-shadow: var(--shadow); }
+.suggestion:active { transform: translateY(0) var(--press-row); } /* BTN */
+.suggestion-icon {
+  flex: none; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 9px;
+  background: var(--surface-2); color: var(--text-muted);
+  transition: background var(--t-fast) ease, color var(--t-fast) ease, transform var(--t-base) var(--ease-out);
+}
+.suggestion:hover .suggestion-icon { background: var(--accent-soft); color: var(--accent); transform: scale(1.08); }
+.suggestion-icon svg { width: 17px; height: 17px; display: block; }
+.suggestion-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.suggestion-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.suggestion-sub { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes suggestion-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* ---- Messages: no bubbles, just whitespace + hairline dividers ------ */
+
+.msg {
+  padding: 20px 18px;
+  animation: msg-in var(--t-grand) var(--ease-out) both; /* softer easeOutQuart entrance */
+  /* PERF-OPT: skip layout/paint for off-screen messages — long restored threads no
+     longer pay full render cost for every historical bubble. The intrinsic-size
+     placeholder keeps scrollbar/scroll math close enough that the smart auto-scroll
+     and position restore still land correctly. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+.msg + .msg { border-top: 1px solid var(--divider); }
+
+.role {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+/* The reading column. max-width caps the measure so a WIDENED side panel never runs
+   lines uncomfortably long (no effect in the narrow default, where the panel is already
+   < 66ch); overflow-wrap keeps long URLs / unbroken tokens from overflowing the panel. */
+.content {
+  display: flex; flex-direction: column; gap: 16px;
+  max-width: var(--measure);
+  overflow-wrap: anywhere;
+}
+
+/* AI prose uses the crisp system SANS for on-screen reading; the user's own text is also sans.
+   A prose-local line-height (a touch tighter than the serif's --lh-base) suits sans; sizes stay
+   tokenized (prose scales gently when the panel is widened). Code keeps --font-mono (below). */
+.msg.assistant .content {
+  font-family: var(--font-sans);              /* crisp system sans (Inter → system-ui → …) */
+  font-size: var(--fs-prose);
+  line-height: 1.62;                          /* sans reads well a touch tighter than the serif 1.7 */
+  letter-spacing: -0.003em;
+  font-feature-settings: "liga" 1, "calt" 1;  /* standard + contextual ligatures */
+}
+.msg.user .content {
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui);
+  line-height: var(--lh-base);
+  color: var(--text);
+}
+
+/* Per-message action row (assistant only): speak + copy, revealed on hover. */
+.msg-actions {
+  display: flex; gap: 2px;
+  margin-top: 10px;
+  opacity: 0;
+  transition: opacity var(--t-fast) ease;
+}
+.msg.assistant:hover .msg-actions,
+.msg.assistant:focus-within .msg-actions { opacity: 1; }
+.tool-btn {
+  display: inline-grid; place-items: center;
+  width: 28px; height: 28px;
+  border: 0; border-radius: 7px; background: none;
+  color: var(--text-faint); cursor: pointer;
+  transition: color var(--t-fast) ease, background var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.tool-btn:hover { color: var(--text); background: var(--surface-hover); transform: translateY(-1px); }
+.tool-btn:active { transform: translateY(0) var(--press-icon); } /* BTN */
+.tool-btn.speaking { color: var(--accent); }
+.tool-btn svg { width: 15px; height: 15px; }
+
+/* ---- Tooltips — one shared, themed element for all [data-tooltip] triggers (positioned in JS).
+   Minimalist: compact, small, surface-toned so it reads as part of the panel in both themes. */
+.tooltip {
+  position: fixed; top: 0; left: 0;          /* JS sets the real top/left; fixed → no clipping, no reflow */
+  z-index: 1000; pointer-events: none;       /* pure overlay — never intercepts hover/click */
+  max-width: 220px; white-space: nowrap;
+  padding: 4px 8px; border-radius: 6px;
+  background: var(--surface-2);              /* themed surface: dark in dark mode, light in light mode */
+  color: var(--text);                        /* high-contrast neutral in both themes (~13:1) */
+  border: 1px solid var(--border);           /* faint hairline */
+  box-shadow: var(--shadow-pop); /* THEME: very subtle depth — per-theme (light value = the old constant) */
+  font: 500 11.5px/1.35 var(--font-sans);
+  opacity: 0; transform: translateY(2px);
+  transition: opacity var(--t-fast) ease, transform var(--t-fast) ease; /* quiet fade; compositor-only (opacity/transform) */
+}
+.tooltip.show { opacity: 1; transform: translateY(0); }
+
+/* ---- API-key validation states (settings) — small, inline, themed ---- */
+.key-status {
+  display: flex; align-items: center; gap: 6px;
+  margin: 5px 2px 2px; font-size: 11.5px; line-height: 1.3;
+}
+.key-status[hidden] { display: none; }                 /* neutral → no layout (overrides display:flex) */
+.key-status.checking { color: var(--text-muted); }
+.key-status.checking::before {                          /* quiet inline spinner (reuses scs-spin) */
+  content: ""; flex: none; width: 11px; height: 11px;
+  border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: scs-spin 0.6s linear infinite;
+}
+.key-status.valid { color: var(--tok-string); }        /* themed green */
+.key-status.valid::before { content: "✓"; font-weight: 700; }
+.key-status.warn { color: var(--tok-number); }          /* themed amber — rate-limited / unreachable */
+.key-status.error { color: var(--danger); }
+.key-status.error::before { content: "✕"; font-weight: 700; }
+
+/* Feature 3: user bubbles reveal their action row (Edit & resend) on hover/focus,
+   mirroring the assistant rule above. */
+.msg.user:hover .msg-actions,
+.msg.user:focus-within .msg-actions { opacity: 1; }
+
+/* Feature 3: inline edit-&-resend editor (shown in place of the user bubble's text). */
+.edit-box { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.edit-area {
+  width: 100%; box-sizing: border-box; resize: none; overflow-y: auto;
+  font: inherit; color: var(--text); line-height: 1.5;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+  padding: 8px 10px;
+}
+.edit-area:focus { outline: none; border-color: var(--accent); }
+.edit-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.edit-btn {
+  font: inherit; font-size: 0.82rem; cursor: pointer;
+  padding: 6px 14px; border-radius: 999px;
+  transition: background var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.edit-btn:active { transform: var(--press); } /* BTN */
+.edit-cancel { background: none; border: 1px solid var(--border); color: var(--text); }
+.edit-cancel:hover { background: var(--surface-hover); border-color: var(--text-faint); }
+.edit-save { background: var(--accent); border: 1px solid var(--accent); color: #FFFFFF; }
+.edit-save:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+/* Retry control simplified to an icon-only button injected into .msg-actions — it reuses the
+   .tool-btn styling of its copy / read-aloud siblings, so no retry-specific CSS is needed. */
+
+/* ---- Markdown prose ------------------------------------------------- */
+
+.md { display: flex; flex-direction: column; gap: 12px; }
+.md-p { margin: 0; }
+.md-h { margin: 8px 0 0; font-weight: 600; letter-spacing: -0.015em; line-height: var(--lh-tight); }
+.md-h1 { font-size: 19px; }
+.md-h2 { font-size: 17px; }
+.md-h3 { font-size: 15.5px; }
+.md-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.md-list li { margin: 0; }
+.md-list li::marker { color: var(--accent); }
+.md-ol { list-style: decimal; }
+.md-quote {
+  margin: 0; padding: 6px 16px;
+  border-left: 2px solid var(--accent);
+  color: var(--text-muted);
+}
+.md-link {
+  color: var(--accent); text-decoration: none;
+  border-bottom: 1px solid var(--accent-soft);
+  transition: border-color var(--t-fast) ease;
+}
+.md-link:hover { border-bottom-color: var(--accent); }
+
+.inline-code {
+  font-family: var(--font-mono); font-size: 0.85em;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs); padding: 1px 5px;
+}
+strong { font-weight: 650; }
+em { font-style: italic; }
+
+/* ---- Code cards (kept minimal, always monospace) ------------------- */
+
+.card.code-card {
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.code-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--code-border);
+}
+.code-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.code-file {
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+  color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px;
+}
+.code-file[hidden] { display: none; }
+.code-lang {
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--text-faint);
+}
+.code-lang.is-generic { text-transform: none; } /* generic label reads "Code", not "CODE" */
+.copy-btn {
+  display: grid; place-items: center;
+  color: var(--text-muted);
+  background: none; border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px; cursor: pointer;
+  /* UI-POLISH: always subtly visible (discoverable), brightening on card hover — a hover-ONLY
+     copy button reads as "nothing there" to most users. */
+  opacity: 0.55;
+  transition: opacity var(--t-fast) ease, transform var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease;
+}
+.copy-btn svg { width: 14px; height: 14px; display: block; } /* icon, not text */
+.code-card:hover .copy-btn { opacity: 1; }
+.copy-btn:hover { color: var(--text); border-color: var(--accent); }
+.copy-btn:active { transform: var(--press-icon); } /* BTN: 0.9 → shared 0.92 (imperceptible) */
+.copy-btn.copied { color: var(--accent); border-color: var(--accent); }
+
+.code-pre {
+  margin: 0; padding: 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono); font-size: 12.5px; line-height: var(--lh-code);
+  color: var(--text);
+}
+.code-pre code { font-family: inherit; white-space: pre; }
+.tok-keyword { color: var(--tok-keyword); }
+.tok-string  { color: var(--tok-string); }
+.tok-number  { color: var(--tok-number); }
+.tok-comment { color: var(--tok-comment); font-style: italic; }
+
+/* ---- Loading: status + skeleton ------------------------------------ */
+
+.status {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-family: var(--font-sans); font-size: 12px; color: var(--text-muted);
+  margin-bottom: 10px;
+}
+.status::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent); animation: pulse 1s ease-in-out infinite;
+}
+.skeleton { display: flex; flex-direction: column; gap: 9px; }
+.sk-line {
+  height: 12px; border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-hover) 50%, var(--surface-2) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+.sk-line.w1 { width: 90%; }
+.sk-line.w2 { width: 76%; }
+.sk-line.w3 { width: 62%; }
+
+/* ---- Streaming skeleton → text cross-dissolve --------------------- */
+/* The skeleton stays in normal flow (holding the bubble height) while the text
+   layer is absolutely stacked on top; on the first token they cross-fade, then JS
+   removes the skeleton and strips .text-layer so the text returns to flow. */
+.msg-body { position: relative; }
+.content.text-layer {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  opacity: 0;
+}
+.content.text-layer,
+.skeleton { transition: opacity var(--t-slow) ease; }
+.content.text-layer.show { opacity: 1; }
+.skeleton.dissolve { opacity: 0; }
+
+/* Collapsible reasoning (Claude "thinking") */
+.think {
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  overflow: hidden;
+  animation: seg-in var(--t-base) ease both;
+}
+.think-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex; align-items: center; gap: 7px;
+  padding: 8px 12px;
+  font-family: var(--font-sans);
+  font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--text-muted);
+  user-select: none;
+  transition: color var(--t-fast) ease;
+}
+.think-summary::-webkit-details-marker { display: none; }
+/* SHOW-THINKING: a real down-chevron that rotates to point up when the block is open. */
+.think-chevron { flex: none; display: grid; place-items: center; width: 13px; height: 13px; transition: transform var(--t-base) var(--ease-out); }
+.think-chevron svg { width: 13px; height: 13px; display: block; }
+.think[open] .think-chevron { transform: rotate(180deg); }
+.think-summary:hover { color: var(--text); }
+/* The "this model doesn't expose reasoning" notice (non-thinking models). */
+.think-empty .think-body { font-style: italic; color: var(--text-faint); }
+.think-body {
+  padding: 2px 12px 11px;
+  font-family: var(--font-sans);
+  font-size: 12.5px; line-height: 1.62;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+}
+
+/* Streaming caret */
+.caret {
+  display: inline-block;
+  width: 7px; height: 1.05em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  border-radius: 1px;
+  /* Static (no blink): a solid accent cursor at the live edge. Removing the looping
+     opacity animation drops a continuous repaint during streaming. Stays visible. */
+}
+
+.seg-in { animation: seg-in var(--t-base) ease both; }
+
+/* ---- Composer ------------------------------------------------------- */
+
+.composer {
+  position: relative;
+  padding: 10px 12px 14px;
+  border-top: 1px solid var(--divider); /* existing hairline separator */
+  background: var(--bg);
+  /* Feature 1: read as a fixed surface the thread scrolls behind. The hairline above
+     already exists; we add only a soft UPWARD shadow. box-shadow never affects layout,
+     so there is NO height shift. Per-theme via --composer-lift. */
+  box-shadow: var(--composer-lift);
+}
+/* ANIM: a SINGLE centered scroll affordance — vertically + horizontally centered in the panel
+   (position:fixed, "middle of the extension"), bigger, with a springy entrance and a gentle
+   directional bob. Only one arrow shows at a time and only after a sustained scroll (see
+   updateScrollButtons); it auto-hides when scrolling stops, so it's never persistent. */
+.scroll-nav {
+  position: fixed;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 40;
+  display: flex;
+  pointer-events: none; /* wrapper never blocks; the button re-enables below */
+}
+.scroll-nav-btn {
+  pointer-events: auto;
+  width: 42px; height: 42px;            /* a little bigger than before — a clear floating pill */
+  display: grid; place-items: center;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--text-muted);
+  box-shadow: var(--shadow); cursor: pointer;
+  transition: color var(--t-fast) ease, border-color var(--t-fast) ease,
+              background var(--t-fast) ease, transform var(--t-base) var(--ease-out);
+}
+/* Springy entrance; no `both` fill so the hover/active transforms still apply afterwards. */
+.scroll-nav-btn:not([hidden]) { animation: scroll-nav-in var(--t-slow) var(--ease-bounce); }
+.scroll-nav-btn:hover { color: var(--text); border-color: var(--accent); background: var(--surface-hover); transform: scale(1.1); }
+.scroll-nav-btn:active { transform: var(--press-icon); } /* BTN: 0.9 → shared 0.92 */
+.scroll-nav-btn svg { width: 20px; height: 20px; display: block; }
+.scroll-nav-btn[hidden] { display: none; }
+@keyframes scroll-nav-in { from { opacity: 0; transform: scale(0.5); } to { opacity: 1; transform: scale(1); } }
+.hint { margin: 0 4px 8px; font-size: 11.5px; color: var(--text-muted); }
+.hint:not([hidden]) { animation: hint-in var(--t-base) ease both; }
+.hint[hidden] { display: none; }
+
+.chip {
+  display: flex; flex-direction: column;
+  margin: 0 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 11px; color: var(--text-muted);
+  max-width: 100%;
+  overflow: hidden;
+}
+.chip[hidden] { display: none; }
+.chip-head { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 11px; }
+.chip-mode { flex: none; color: var(--accent); font-weight: 600; white-space: nowrap; }
+.chip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.chip-expand, .chip-x {
+  flex: none; display: grid; place-items: center;
+  border: 0; background: none; cursor: pointer;
+  color: var(--text-faint);
+  transition: color var(--t-fast) ease, background var(--t-fast) ease;
+}
+.chip-expand { width: 18px; height: 18px; border-radius: 6px; }
+.chip-expand[hidden] { display: none; }
+.chip-expand svg { width: 13px; height: 13px; transition: transform var(--t-base) ease; }
+.chip.expanded .chip-expand svg { transform: rotate(180deg); }
+.chip-expand:hover { color: var(--text); background: var(--surface-hover); }
+.chip-x { width: 16px; height: 16px; border-radius: 50%; font-size: 14px; line-height: 1; }
+.chip-x:hover { color: var(--text); background: var(--surface-hover); }
+.chip-full {
+  margin: 0; padding: 8px 11px;
+  border-top: 1px solid var(--divider);
+  max-height: 180px; overflow: auto;
+  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--text);
+  animation: seg-in var(--t-base) ease both;
+}
+.chip-full[hidden] { display: none; }
+
+.input-row {
+  position: relative; /* anchors the slash-command menu, which opens upward */
+  display: flex; align-items: flex-end; gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 5px 6px;
+  transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
+}
+
+/* Slash-command menu — floats above the input row (no layout shift, not clipped), reuses the
+   dropdown entrance + theme tokens. */
+.slash-menu {
+  position: absolute;
+  left: 0; right: 0; bottom: calc(100% + 8px);
+  z-index: 60;
+  max-height: 264px; overflow-y: auto;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  transform-origin: bottom center;
+}
+.slash-menu[hidden] { display: none; }
+.slash-menu:not([hidden]) { animation: dd-in var(--t-base) var(--ease-out); }
+.slash-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 9px; border-radius: 9px; cursor: pointer;
+}
+.slash-item.active { background: var(--surface-hover); }
+.slash-icon {
+  flex: none; display: grid; place-items: center;
+  width: 28px; height: 28px; border-radius: 8px;
+  background: var(--surface-2); color: var(--text-muted);
+  transition: background var(--t-fast) ease, color var(--t-fast) ease;
+}
+.slash-item.active .slash-icon { background: var(--accent-soft); color: var(--accent); }
+.slash-icon svg { width: 16px; height: 16px; display: block; }
+.slash-text { display: flex; flex-direction: column; min-width: 0; }
+.slash-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.slash-slash { color: var(--text-faint); }
+.slash-desc { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.input-row:hover { border-color: var(--text-faint); }
+.input-row:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.prompt {
+  flex: 1;
+  resize: none; border: 0; outline: none; background: none;
+  color: var(--text);
+  font-family: var(--font-sans); font-size: 14px; line-height: 1.5;
+  max-height: 168px; padding: 7px 4px;
+}
+/* ANIM: the placeholder cross-fades when it changes (context-aware swap). Color→transparent is
+   the reliable ::placeholder transition in Chrome; JS swaps the text while it's invisible. */
+.prompt::placeholder { color: var(--text-faint); transition: color var(--t-base) ease; }
+.prompt.ph-fade::placeholder { color: transparent; }
+
+/* Mic + send live inside the input row */
+.mic, .send { flex: none; align-self: flex-end; width: 34px; height: 34px; border-radius: 10px; }
+.mic { color: var(--text-muted); }
+.mic[hidden] { display: none; }
+.mic.recording { color: var(--accent); animation: mic-pulse 1.2s ease-in-out infinite; }
+.send { color: var(--accent); opacity: 1; }
+.send:disabled { color: var(--text-faint); opacity: 0.55; cursor: not-allowed; }
+.send .i-stop { display: none; }
+.send.is-streaming { color: var(--danger); }
+.send.is-streaming .i-send { display: none; }
+.send.is-streaming .i-stop { display: block; }
+
+/* ---- Visual capture (snip) ----------------------------------------- */
+
+.capture {
+  margin: 0 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  animation: seg-in var(--t-base) ease both;
+}
+.capture-preview { position: relative; padding: 8px; background: var(--surface-2); }
+.capture-img {
+  display: block; width: 100%; max-height: 200px;
+  object-fit: contain; border-radius: 8px;
+}
+.capture-x {
+  position: absolute; top: 12px; right: 12px;
+  width: 24px; height: 24px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(20, 20, 19, 0.62); color: #FAF9F5;
+  font-size: 15px; line-height: 1;
+  transition: background var(--t-fast) ease;
+}
+.capture-x:hover { background: rgba(20, 20, 19, 0.82); }
+.capture-row { display: flex; gap: 6px; padding: 8px; }
+.capture-input {
+  flex: 1; min-width: 0;
+  border: 1px solid var(--border); border-radius: 9px;
+  background: var(--bg); color: var(--text);
+  font: inherit; font-size: 13px; padding: 8px 10px; outline: none;
+  transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
+}
+.capture-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.capture-send {
+  flex: none; border: 0; border-radius: 9px; cursor: pointer;
+  background: var(--accent); color: #fff;
+  font: inherit; font-weight: 600; font-size: 13px;
+  padding: 8px 14px;
+  transition: background var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.capture-send:hover { background: var(--accent-hover); }
+.capture-send:active { transform: var(--press); } /* BTN */
+
+.msg-image {
+  display: block; max-width: 100%; max-height: 320px;
+  border-radius: 8px; border: 1px solid var(--border);
+}
+
+/* ---- Pasted-image preview tray + thumbnails ----------------------- */
+.image-preview-tray {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin: 0 2px 9px;
+  animation: seg-in var(--t-base) ease both;
+}
+.image-thumb {
+  position: relative;
+  width: 56px; height: 56px;
+  border-radius: 10px; overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.image-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* ANIM (Feature 5): a freshly-staged thumb eases up from scale .9 / opacity 0. The .enter
+   class is added on inject then removed on the next frame (sidepanel.js) so the transition
+   fires; only NEW thumbs get it. transform/opacity only → compositor-friendly; reduced-motion
+   is neutralized by the global motion override. */
+.image-thumb { transition: transform var(--t-base) var(--ease-out), opacity var(--t-base) var(--ease-out); }
+.image-thumb.enter { transform: scale(0.9); opacity: 0; }
+/* UI-POLISH: removing a staged image now eases out (mirror of .enter) instead of
+   vanishing — sidepanel.js adds .leave, then splices after the transition. */
+.image-thumb.leave { transform: scale(0.85); opacity: 0; pointer-events: none; }
+.image-thumb-x {
+  position: absolute; top: 2px; right: 2px;
+  width: 18px; height: 18px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(20, 20, 19, 0.66); color: #FAF9F5;
+  font-size: 13px; line-height: 1; padding: 0;
+  transition: background var(--t-fast) ease;
+}
+.image-thumb-x:hover { background: rgba(20, 20, 19, 0.85); }
+
+/* IMG-VIEWER: full-screen (panel-filling) image viewer. Fixed overlay → no layout shift on the
+   composer; themed; gentle fade + scale open/close (transform/opacity only; reduced-motion zeroes it). */
+.img-viewer {
+  position: fixed; inset: 0; z-index: 200;
+  display: grid; place-items: center;
+  opacity: 0;
+  transition: opacity var(--t-base) var(--ease-out);
+}
+.img-viewer.show { opacity: 1; }
+.img-viewer[hidden] { display: none; }
+.img-viewer-backdrop {
+  position: absolute; inset: 0;
+  background: rgba(20, 20, 19, 0.7);
+  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+}
+.img-viewer-fig {
+  position: relative; margin: 0;
+  max-width: calc(100% - 24px); max-height: calc(100% - 24px);
+  transform: scale(0.92);
+  transition: transform var(--t-base) var(--ease-out);
+}
+.img-viewer.show .img-viewer-fig { transform: scale(1); }
+.img-viewer-img {
+  display: block; max-width: 100%; max-height: 88vh;
+  border-radius: 12px; border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.img-viewer-close {
+  position: absolute; top: -12px; right: -12px;
+  width: 30px; height: 30px; border-radius: 999px;
+  display: grid; place-items: center; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow); font-size: 17px; line-height: 1;
+  transition: background var(--t-fast) ease, transform var(--t-fast) var(--ease-out);
+}
+.img-viewer-close:hover { background: var(--surface-hover); transform: scale(1.08); }
+.img-viewer-close:active { transform: var(--press-icon); } /* BTN */
+/* clickability hint on any viewable image */
+.msg-image, .image-thumb img { cursor: zoom-in; }
+/* IMG-GEN: a generated image in the conversation + its small provider caption */
+.gen-image { max-height: 360px; }
+.gen-caption { margin-top: 2px; font-size: 11px; color: var(--text-faint); font-family: var(--font-sans); }
+
+/* Multi-image user bubble */
+.msg-image-gallery { display: flex; flex-wrap: wrap; gap: 8px; }
+.msg-image-gallery .msg-image { max-height: 160px; }
+
+/* SMART PASTE: a large text paste collapses into this card (clamped preview + PASTED
+   badge) — staged above the composer (.paste-tray, with a ✕) and echoed in the sent
+   user message (.msg-paste-gallery, static). The model receives the full text via
+   payload.pastedTexts; the card only previews it. Tokens only — both themes covered. */
+.paste-tray, .msg-paste-gallery { display: flex; flex-wrap: wrap; gap: 8px; }
+.paste-tray { margin-bottom: 8px; }
+.msg-paste-gallery { margin-bottom: 8px; }
+.paste-chip {
+  position: relative;
+  width: 118px; height: 80px;
+  padding: 9px 10px 26px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface-2);
+  overflow: hidden;
+  animation: seg-in var(--t-base) ease both;
+}
+.paste-chip-preview {
+  margin: 0;
+  font-family: var(--font-mono); font-size: 9px; line-height: 1.45;
+  color: var(--text-faint);
+  white-space: pre-wrap; word-break: break-word;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden;
+  /* fade the clamped tail so the cut reads as intentional */
+  -webkit-mask-image: linear-gradient(to bottom, #000 64%, transparent);
+          mask-image: linear-gradient(to bottom, #000 64%, transparent);
+}
+.paste-chip-badge {
+  position: absolute; left: 9px; bottom: 8px;
+  padding: 2px 7px; border-radius: 6px;
+  background: var(--surface); border: 1px solid var(--border);
+  font-family: var(--font-sans); font-size: 9.5px; font-weight: 700;
+  letter-spacing: 0.06em; color: var(--text-muted);
+}
+.paste-chip-x {
+  position: absolute; top: 5px; right: 5px;
+  width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: 50%; cursor: pointer;
+  background: var(--backdrop-strong); color: #fff;
+  font-size: 13px; line-height: 1; display: grid; place-items: center;
+  opacity: 0; transition: opacity var(--t-fast) ease, background var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.paste-chip:hover .paste-chip-x, .paste-chip-x:focus-visible { opacity: 1; }
+.paste-chip-x:hover { background: rgba(20, 20, 19, 0.85); }
+.paste-chip-x:active { transform: var(--press-icon); }
+
+/* ---- Saved snippets (persistent list view) ------------------------- */
+
+.snippets {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scroll-behavior: smooth; /* smooth history-log navigation */
+  -webkit-overflow-scrolling: touch; /* momentum scrolling */
+  will-change: transform; /* promote the list to its own GPU layer for scroll */
+  padding: 0 12px 16px;
+}
+.snippets-head {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 2px;
+  background: var(--bg);
+}
+.snippets-title { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-faint); }
+.snippet-list { display: flex; flex-direction: column; gap: 8px; }
+.snippets-empty { padding: 44px 24px; text-align: center; }
+
+.snippet {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+  animation: seg-in var(--t-base) ease both;
+}
+.snippet-row { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 4px; }
+.snippet-toggle {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 7px;
+  border: 0; background: none; cursor: pointer;
+  padding: 6px; border-radius: 8px;
+  font: inherit; text-align: left; color: var(--text);
+  transition: background var(--t-fast) ease;
+}
+.snippet-toggle:hover { background: var(--surface-hover); }
+.snippet-chevron { flex: none; display: grid; place-items: center; color: var(--text-faint); transition: transform var(--t-base) ease; }
+.snippet-chevron svg { width: 13px; height: 13px; }
+.snippet.expanded .snippet-chevron { transform: rotate(180deg); }
+.snippet-label { flex: none; max-width: 38%; font-size: 11px; font-weight: 600; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.snippet-preview { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.snippet.expanded .snippet-preview { display: none; }
+
+/* ---- Feature 2: pinned snippets ------------------------------------ */
+.pinned-section { padding-top: 12px; }
+.pinned-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 2px 8px;
+}
+.pinned-count { font-size: 11px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.pinned-list { display: flex; flex-direction: column; gap: 6px; }
+.pinned-row {
+  display: flex; align-items: center; gap: 4px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface);
+  padding: 2px 4px 2px 2px;
+}
+.pinned-open {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 7px;
+  border: 0; background: none; cursor: pointer;
+  padding: 7px 8px; border-radius: 8px;
+  font: inherit; text-align: left; color: var(--text);
+  transition: background var(--t-fast) ease;
+}
+.pinned-open:hover { background: var(--surface-hover); }
+.pinned-label { flex: none; max-width: 40%; font-size: 11px; font-weight: 600; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pinned-preview { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Pin button (snippet cards + pinned rows): outline by default → filled coral when pinned. */
+.snippet-pin {
+  flex: none;
+  display: inline-grid; place-items: center;
+  width: 28px; height: 28px;
+  border: 0; border-radius: 7px; background: none;
+  color: var(--text-faint); cursor: pointer;
+  transition: color var(--t-fast) ease, background var(--t-fast) ease;
+}
+.snippet-pin svg { width: 15px; height: 15px; fill: none; stroke: currentColor; }
+.snippet-pin:hover { color: var(--text); background: var(--surface-hover); }
+.snippet-pin.pinned { color: var(--accent); }                 /* filled coral when pinned */
+.snippet-pin.pinned svg { fill: var(--accent); stroke: var(--accent); }
+
+/* UI-POLISH: THE shared transient-notice surface. Generalized from the old
+   pin-limit toast — every short-lived notification (pin cap, Auto-Mode pick,
+   vision-model substitution, capture errors, attach limit) now lands here, so
+   transient feedback shares one look, one position, and one motion. Fixed-
+   position overlay → zero layout shift; edge-safe via max-width; click or
+   auto-timeout dismisses. */
+.toast {
+  position: fixed;
+  left: 50%; bottom: 18px;
+  transform: translateX(-50%) translateY(8px);
+  z-index: 50;
+  max-width: calc(100% - 32px);
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  /* BUG-FIX: the toast floats over the composer; pointer-events:none lets clicks meant for
+     the input pass through instead of being swallowed (it auto-dismisses on a timer anyway). */
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out);
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast[hidden] { display: none; }
+
+.snippet-actions { flex: none; display: flex; align-items: center; gap: 2px; }
+.snippet-explain {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 0; background: none; cursor: pointer;
+  color: var(--text-muted);
+  font: inherit; font-size: 11px; font-weight: 600;
+  padding: 5px 8px; border-radius: 7px;
+  transition: color var(--t-fast) ease, background var(--t-fast) ease;
+}
+.snippet-explain:hover { color: var(--accent); background: var(--accent-soft); }
+.snippet-explain:disabled { opacity: 0.5; cursor: not-allowed; }
+.snippet-explain svg { width: 14px; height: 14px; display: block; }
+.snippet-del {
+  display: grid; place-items: center;
+  border: 0; background: none; cursor: pointer;
+  color: var(--text-faint);
+  padding: 5px; border-radius: 7px;
+  transition: color var(--t-fast) ease, background var(--t-fast) ease;
+}
+.snippet-del:hover { color: var(--danger); background: var(--surface-hover); }
+.snippet-del svg { width: 15px; height: 15px; display: block; }
+
+.snippet-body {
+  margin: 0; padding: 8px 12px 12px;
+  border-top: 1px solid var(--divider);
+  max-height: 240px; overflow: auto;
+  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--text);
+}
+.snippet:not(.expanded) .snippet-body { display: none; }
+
+/* Smart Copy buttons (refactor / convert straight to clipboard). */
+.snippet-smartcopy { display: flex; gap: 6px; padding: 2px 8px 8px; }
+.smartcopy-btn {
+  font: inherit; font-size: 11px; font-weight: 600;
+  padding: 4px 9px; border-radius: 6px; cursor: pointer;
+  background: var(--surface-2); color: var(--text-muted); border: 1px solid var(--border);
+  transition: background var(--t-fast) ease, color var(--t-fast) ease, border-color var(--t-fast) ease;
+}
+.smartcopy-btn:hover:not(:disabled) { color: var(--text); border-color: var(--text-faint); }
+.smartcopy-btn:disabled { cursor: not-allowed; }
+.smartcopy-btn.ok  { background: var(--success); color: #fff; border-color: transparent; } /* THEME: success flash now per-theme */
+.smartcopy-btn.err { background: var(--danger); color: #fff; border-color: transparent; }
+
+/* The explanation: a clean, readable sans block on a soft accent wash.
+   (Was serif-italic, which read poorly for short UI copy — now the regular UI font.) */
+.snippet-summary {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0; padding: 9px 12px;
+  border-top: 1px solid var(--divider);
+  background: var(--accent-soft);
+  font-family: var(--font-sans); font-style: normal;
+  font-size: 12.5px; line-height: 1.55; color: var(--text);
+}
+.snippet-summary.error {
+  background: none; color: var(--danger);
+  font-family: var(--font-sans); font-style: normal; font-size: 12px;
+}
+.snip-spinner {
+  flex: none; width: 13px; height: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: scs-spin 0.7s linear infinite;
+}
+
+/* Header snippets button: count badge + active state */
+.icon-btn:has(.badge) { position: relative; }
+.badge {
+  position: absolute; top: 0; right: 0;
+  min-width: 15px; height: 15px; padding: 0 3px;
+  display: grid; place-items: center;
+  background: var(--accent); color: #fff;
+  font-size: 9px; font-weight: 700; line-height: 1;
+  border-radius: 999px;
+}
+.icon-btn.active { color: var(--accent); background: var(--accent-soft); opacity: 1; }
+
+/* ---- Settings dialog (native <dialog> = free focus-trap + Esc) ------ */
+
+.modal {
+  margin: auto;
+  width: min(340px, 92%);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 22px;
+  box-shadow: var(--shadow);
+}
+.modal::backdrop { background: var(--backdrop); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); } /* THEME: per-theme scrim */
+/* UI-POLISH: modals now enter with a dedicated scale+rise (msg-in was a plain
+   slide-up tuned for thread bubbles), the backdrop fades in with them, and a
+   .closing pass animates dismissal — dialogs previously vanished in one frame. */
+.modal[open] { animation: modal-in var(--t-slow) var(--ease-out); }
+.modal[open]::backdrop { animation: backdrop-in var(--t-slow) ease both; }
+/* dialog.modal.closing outranks every [open] entrance rule — including the
+   later-in-source .confirm[open] bounce — so the exit always wins the cascade. */
+dialog.modal.closing { animation: modal-out var(--t-base) var(--ease-inout) both; }
+dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both; }
+@keyframes modal-in  { from { opacity: 0; transform: scale(0.96) translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes modal-out { to { opacity: 0; transform: scale(0.97) translateY(6px); } }
+@keyframes backdrop-in  { from { opacity: 0; } }
+@keyframes backdrop-out { to { opacity: 0; } }
+.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+/* COMPACT (gear dialog only): the quick-essentials popup runs noticeably long in
+   a short panel — tighten its rhythm without touching the other modals or the
+   full settings view. */
+#settings { padding: 16px 18px 18px; }
+#settings .modal-head { margin-bottom: 8px; }
+#settings .modal-section { margin: 12px 0 8px; padding-bottom: 6px; }
+#settings .switch-row { margin: 2px 0 7px; }
+#settings .field-label { margin: 9px 0 4px; }
+#settings .field { padding: 7px 10px; }
+/* COMPACT: the 340px dialog can't fit full-size keycaps + the pill beside the
+   row label without wrapping it — tighten just enough to keep one line. */
+#settings .shortcut-controls { gap: 7px; }
+#settings .kbd-combo { gap: 3px; }
+#settings .kbd-combo kbd { font-size: 10px; padding: 3px 4px; }
+#settings .btn-quiet { padding: 3px 8px; font-size: 11px; }
+#settings .google-btn { margin-top: 2px; }
+#settings .field-hint { margin: 6px 0 0; }
+#settings .support-btn { padding: 9px 12px; }
+#settings .modal-actions { margin-top: 12px; }
+.modal-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+/* Section header inside a modal — groups the settings (Appearance / API keys). */
+.modal-section {
+  margin: 20px 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--divider);
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase;
+  color: var(--text-faint);
+}
+.modal-section:first-of-type { margin-top: 2px; }
+.field-label {
+  display: block; margin: 14px 0 6px;
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);
+}
+.field {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 11px;
+  font: inherit; outline: none;
+  transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
+}
+.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* Support — the Settings entry is a rich, tactile button (icon chip + label + chevron),
+   modeled on the empty-state suggestion cards. */
+.support-btn {
+  display: flex; align-items: center; gap: 11px;
+  width: 100%; margin-top: 2px; padding: 11px 13px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); color: var(--text);
+  cursor: pointer; text-align: left; font: inherit;
+  transition: border-color var(--t-fast) ease, background var(--t-fast) ease,
+              transform var(--t-base) var(--ease-out), box-shadow var(--t-base) var(--ease-out);
+}
+.support-btn:hover { border-color: var(--accent); background: var(--surface-hover); transform: translateY(-1px); box-shadow: var(--shadow); }
+.support-btn:active { transform: translateY(0) var(--press-row); } /* BTN */
+.support-btn-icon {
+  flex: none; display: grid; place-items: center;
+  width: 34px; height: 34px; border-radius: 9px;
+  background: var(--surface-2); color: var(--text-muted);
+  transition: background var(--t-fast) ease, color var(--t-fast) ease, transform var(--t-base) var(--ease-out);
+}
+.support-btn:hover .support-btn-icon { background: var(--accent-soft); color: var(--accent); transform: scale(1.06); }
+.support-btn-icon svg { width: 18px; height: 18px; display: block; }
+.support-btn-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.support-btn-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.support-btn-sub { font-size: 11.5px; color: var(--text-muted); }
+.support-btn-arrow {
+  flex: none; width: 18px; height: 18px; color: var(--text-faint);
+  transition: transform var(--t-base) var(--ease-out), color var(--t-fast) ease;
+}
+.support-btn:hover .support-btn-arrow { color: var(--accent); transform: translateX(3px); }
+
+/* Support dialog polish — header icon, intro line, char counter, big report box. */
+.modal-head-title { display: flex; align-items: center; gap: 9px; }
+.modal-head-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+.modal-head-icon svg { width: 17px; height: 17px; display: block; }
+.support-intro { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-muted); }
+/* Topic chips — optional single-select that pre-triages the message ([Bug] …). */
+.topic-chips { display: flex; gap: 6px; margin: 0 0 2px; }
+.topic-chip {
+  font: inherit; font-size: 11.5px; font-weight: 600;
+  padding: 4px 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--t-fast) ease, border-color var(--t-fast) ease,
+              background var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.topic-chip:hover { color: var(--accent); border-color: var(--accent); }
+.topic-chip:active { transform: var(--press); } /* BTN */
+/* Selected = SOLID coral fill + white text — an 18%-tint with coral-on-faint-coral
+   text was nearly invisible on the dark surface, so a picked chip read as "nothing
+   happened". This is an unmistakable on-state. */
+.topic-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.topic-chip[aria-pressed="true"]:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+/* SUPPORT-POLISH: the report box grows with its content (field-sizing — Chrome
+   123+; on the 116–122 floor it degrades to a fixed-height scrolling box, fine)
+   instead of showing a resize grip, and the counter sits INSIDE its bottom-right
+   corner (bottom padding keeps the last line clear; the pill backdrop keeps it
+   legible if overflowing text scrolls beneath; thin scrollbar so right:16 clears it). */
+.support-field { position: relative; }
+.support-textarea {
+  min-height: 132px; max-height: 320px;
+  field-sizing: content; resize: none;
+  scrollbar-width: thin;
+  line-height: 1.55; font-family: var(--font-sans);
+  padding: 10px 12px 30px;
+}
+.support-field .char-counter {
+  position: absolute; right: 16px; bottom: 10px; pointer-events: none;
+  padding: 1px 6px; border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+}
+.char-counter { font-size: 11px; color: var(--text-faint); font-variant-numeric: tabular-nums; transition: color var(--t-fast) ease; }
+.char-counter.warn { color: var(--accent); }
+.label-soft { color: var(--text-faint); font-weight: 400; }
+.support-privacy {
+  display: flex; align-items: flex-start; gap: 7px;
+  margin: 10px 0 0; font-size: 11px; line-height: 1.5; color: var(--text-faint);
+}
+.support-privacy svg { flex: none; width: 13px; height: 13px; margin-top: 1.5px; }
+/* SUPPORT: explicit "Connect Gmail" permission control (reuses .google-btn). */
+.gmail-connect-row { margin-top: 10px; }
+.gmail-connect-row .google-btn svg { width: 16px; height: 16px; display: block; flex: none; }
+.gmail-connect-row .field-hint { margin-top: 7px; }
+.gmail-connect-row .field-hint[data-kind="ok"] { color: var(--success); }
+.gmail-connect-row .field-hint[data-kind="err"] { color: var(--danger); }
+.support-actions { margin-top: 14px; display: flex; justify-content: flex-end; }
+.support-send { display: inline-flex; align-items: center; gap: 7px; }
+.support-send .send-icon { width: 14px; height: 14px; }
+.support-send.is-loading .send-icon { display: none; }     /* the spinner takes its slot */
+.support-send.is-loading::before { margin-right: 0; }      /* flex gap already spaces it */
+.support-send:disabled { opacity: 0.55; cursor: not-allowed; }
+.support-send:disabled:hover { background: var(--accent); }
+.support-send:disabled:active { transform: none; }
+/* Outcome banner — one component, tinted per kind. color-mix derives the tint
+   from the per-theme --danger/--success tokens, so both themes stay honest
+   without hand-tuning a second pair of colors. A11Y: it's a live region — it
+   stays in the DOM and collapses via :empty (never display:none), so screen
+   readers reliably announce outcomes; the entrance animation rides the kind
+   classes so it replays each time one lands. */
+.support-status {
+  display: flex; align-items: flex-start; gap: 8px;
+  margin-top: 12px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 10px;
+  font-size: 12px; line-height: 1.5; color: var(--text-muted); background: var(--surface-2);
+}
+.support-status:empty { margin: 0; padding: 0; border: 0; }
+.support-status.is-error, .support-status.is-success { animation: status-in var(--t-base) var(--ease-out); }
+.support-status-icon { flex: none; margin-top: 1px; }
+.support-status-icon svg { display: block; width: 15px; height: 15px; }
+.support-status.is-error   { color: var(--danger);  border-color: color-mix(in srgb, var(--danger) 30%, transparent);  background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.support-status.is-success { color: var(--success); border-color: color-mix(in srgb, var(--success) 30%, transparent); background: color-mix(in srgb, var(--success) 8%, transparent); }
+@keyframes status-in { from { opacity: 0; transform: translateY(3px); } }
+
+/* USAGE (All-Settings → token transparency). A segmented Today/Month/Year control
+   over a list of per-provider rows with an accent count-up (animated in JS). */
+.usage-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; }
+.usage-sub { flex: 1; min-width: 150px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+.usage-range { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
+.usage-tab {
+  font: inherit; font-size: 11.5px; font-weight: 600;
+  color: var(--text-muted); background: transparent; border: 0; border-radius: 7px;
+  padding: 4px 10px; cursor: pointer;
+  transition: color var(--t-fast) ease, background var(--t-fast) ease;
+}
+.usage-tab:hover { color: var(--text); }
+.usage-tab[aria-pressed="true"] { color: var(--accent); background: var(--surface); box-shadow: var(--shadow-pop); }
+.usage-list { display: flex; flex-direction: column; }
+.usage-row {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 10px 0; border-bottom: 1px solid var(--divider);
+  animation: usage-row-in var(--t-base) var(--ease-out) both;
+}
+.usage-row:last-child { border-bottom: 0; }
+.usage-name { font-size: 13px; font-weight: 600; color: var(--text); }
+.usage-val { display: inline-flex; align-items: baseline; gap: 5px; }
+.usage-num { font-size: 15px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.usage-unit { font-size: 11px; color: var(--text-faint); }
+.usage-empty { margin: 4px 0 0; }
+@keyframes usage-row-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* Per-response token count — a faint line beneath the answer; brightens on hover. */
+.msg-tokens {
+  margin-top: 6px; font-size: 10.5px; color: var(--text-faint);
+  font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+  opacity: 0.7; transition: opacity var(--t-fast) ease, color var(--t-fast) ease;
+}
+.msg.assistant:hover .msg-tokens { opacity: 1; color: var(--text-muted); }
+
+/* CHANGELOG: "What's new" dialog — entries render from the CHANGELOG constant in
+   sidepanel.js; this block is presentation only. Reuses .modal (enter/exit
+   animation, per-theme backdrop, focus trap) + .modal-head(-icon) + .btn-primary;
+   every color and duration comes from the shared tokens, so both themes are
+   covered by construction. */
+.changelog-version {
+  display: inline-flex; align-items: center;
+  margin: 0 0 14px;
+  padding: 3px 10px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+/* future entries stack with a hairline between them (newest first) */
+.changelog-entry + .changelog-entry { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--divider); }
+.changelog-item { display: flex; gap: 10px; }
+.changelog-item + .changelog-item { margin-top: 12px; }
+.changelog-item-dot {
+  flex: none; width: 6px; height: 6px; border-radius: 999px;
+  margin-top: 6px; background: var(--accent);
+}
+.changelog-item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.changelog-item-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.changelog-item-body  { font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+/* (the entry/item list styles above are consumed by the OPTIONS page's About list) */
+
+/* DECLUTTER: older releases collapse under a "Show more" toggle. The reveal animates
+   grid-template-rows 0fr→1fr (smooth, no JS height math); the chevron flips down↔up.
+   Durations read from the shared tokens, so prefers-reduced-motion zeroes them. */
+.changelog-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin: 16px 0 0; padding: 6px 6px 6px 2px;
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--text-muted);
+  background: none; border: 0; cursor: pointer;
+  transition: color var(--t-fast) ease;
+}
+.changelog-toggle:hover { color: var(--accent); }
+.changelog-toggle-chev { display: grid; place-items: center; width: 14px; height: 14px; }
+.changelog-toggle-chev svg {
+  width: 14px; height: 14px; display: block;
+  transition: transform var(--t-base) var(--ease-out);
+}
+.changelog-toggle[aria-expanded="true"] .changelog-toggle-chev svg { transform: rotate(180deg); }
+.changelog-more {
+  display: grid; grid-template-rows: 0fr;
+  transition: grid-template-rows var(--t-slow) var(--ease-inout);
+}
+.changelog-more[data-collapsed="false"] { grid-template-rows: 1fr; }
+.changelog-more-inner {
+  overflow: hidden; min-height: 0;
+  opacity: 0; transition: opacity var(--t-base) var(--ease-out);
+}
+.changelog-more[data-collapsed="false"] .changelog-more-inner { opacity: 1; }
+/* first older entry sits right under the toggle → a hairline + breathing room */
+.changelog-more-inner > .changelog-entry:first-child {
+  margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--divider);
+}
+
+/* CHANGELOG: feature-tour layout (side panel) — version pill, ONE slide (icon
+   chip + title + body), then Back (left) | clickable dots | Next (right). The
+   slide area reserves height so the nav row never moves between slides (no
+   layout jump). ANIM: the icon pops in on the bounce curve while title/body
+   glide in staggered from the travel direction — transform/opacity only, all
+   inert under reduced motion. */
+.changelog-slide { min-height: 132px; margin: 2px 0 4px; }
+.changelog-slide-icon {
+  position: relative; overflow: hidden;
+  display: grid; place-items: center;
+  width: 36px; height: 36px; border-radius: 10px;
+  margin-bottom: 10px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.changelog-slide-icon svg { width: 18px; height: 18px; display: block; }
+/* One-shot sheen swept across the chip on each slide entrance (see tour-shine). */
+.changelog-slide-icon::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 38%, rgba(255, 255, 255, 0.5) 50%, transparent 62%);
+  transform: translateX(-130%) skewX(-12deg);
+}
+.changelog-slide-title { margin: 0 0 6px; font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+.changelog-slide-body  { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text-muted); }
+/* The icon's ENTRANCE varies per slide (.tour-v0..v3, cycled in renderTourSlide) so the tour
+   stops feeling repetitive — flip, swing, zoom-spin, drop — and the glyph inside idly floats
+   for life; the chip also gets a one-shot sheen. Title/body arc in (kept consistent, for
+   readability). transform/opacity only; idle/ambient loops are stopped under reduced motion. */
+.slide-in .changelog-slide-icon,
+.slide-in-back .changelog-slide-icon { animation: tour-pop var(--t-slow) var(--ease-bounce) both; } /* fallback if no variant */
+.tour-v0.slide-in .changelog-slide-icon, .tour-v0.slide-in-back .changelog-slide-icon { animation: tour-flip var(--t-grand) var(--ease-out) both; }      /* 3D flip */
+.tour-v1.slide-in .changelog-slide-icon, .tour-v1.slide-in-back .changelog-slide-icon { transform-origin: 50% 0; animation: tour-swing var(--t-grand) var(--ease-bounce) both; } /* pendulum */
+.tour-v2.slide-in .changelog-slide-icon, .tour-v2.slide-in-back .changelog-slide-icon { animation: tour-spin-in var(--t-grand) var(--ease-out) both; }   /* zoom + un-spin */
+.tour-v3.slide-in .changelog-slide-icon, .tour-v3.slide-in-back .changelog-slide-icon { animation: tour-drop var(--t-grand) var(--ease-bounce) both; }   /* drop + bounce */
+.changelog-slide-icon svg { animation: tour-glyph-float 3.6s var(--ease-inout) infinite; } /* idle life */
+.slide-in .changelog-slide-icon::after,
+.slide-in-back .changelog-slide-icon::after { animation: tour-shine var(--t-grand) var(--ease-out) 240ms both; }
+.slide-in .changelog-slide-title { animation: tour-rise var(--t-base) var(--ease-out) 90ms both; }
+.slide-in .changelog-slide-body  { animation: tour-rise var(--t-base) var(--ease-out) 150ms both; }
+.slide-in-back .changelog-slide-title { animation: tour-rise-back var(--t-base) var(--ease-out) 90ms both; }
+.slide-in-back .changelog-slide-body  { animation: tour-rise-back var(--t-base) var(--ease-out) 150ms both; }
+@keyframes tour-pop     { from { opacity: 0; transform: translateY(8px) scale(0.4) rotate(-12deg); } to { opacity: 1; transform: none; } }
+@keyframes tour-flip    { from { opacity: 0; transform: perspective(440px) rotateY(-100deg) scale(0.86); } 55% { opacity: 1; } to { opacity: 1; transform: perspective(440px) rotateY(0) scale(1); } }
+@keyframes tour-swing   { from { opacity: 0; transform: rotate(-36deg) translateY(-6px); } to { opacity: 1; transform: rotate(0) translateY(0); } }
+@keyframes tour-spin-in { from { opacity: 0; transform: scale(0.2) rotate(-165deg); } to { opacity: 1; transform: scale(1) rotate(0); } }
+@keyframes tour-drop    { from { opacity: 0; transform: translateY(-28px) scale(0.7); } 60% { opacity: 1; } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes tour-glyph-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes tour-rise      { from { opacity: 0; transform: translate(16px, 7px); } to { opacity: 1; transform: none; } }
+@keyframes tour-rise-back { from { opacity: 0; transform: translate(-16px, 7px); } to { opacity: 1; transform: none; } }
+@keyframes tour-shine     { from { transform: translateX(-130%) skewX(-12deg); } to { transform: translateX(130%) skewX(-12deg); } }
+
+/* Ambient floating sparkles — a few decorative marks drift slowly through the modal while it's
+   open (above content but pointer-events:none + low opacity, so they never block or obscure;
+   kept in the upper header/icon band, away from body text). Clipped to the rounded modal. */
+#changelogModal { overflow: hidden; }
+.tour-ambient { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.tour-spark { position: absolute; color: var(--accent); opacity: 0; }
+.tour-spark svg { width: 100%; height: 100%; display: block; }
+.tour-spark.s1 { width: 13px; height: 13px; left: 18px;  top: 30px; animation: tour-drift1 9s  var(--ease-inout) infinite; }
+.tour-spark.s2 { width: 9px;  height: 9px;  right: 20px; top: 52px; animation: tour-drift2 11s var(--ease-inout) infinite 1.4s; }
+.tour-spark.s3 { width: 7px;  height: 7px;  right: 64px; top: 28px; animation: tour-drift3 8s  var(--ease-inout) infinite 0.7s; }
+@keyframes tour-drift1 { 0%, 100% { opacity: 0; transform: translateY(10px) scale(0.7) rotate(0); } 45% { opacity: 0.24; } 55% { transform: translateY(-12px) scale(1) rotate(40deg); } 70% { opacity: 0.16; } }
+@keyframes tour-drift2 { 0%, 100% { opacity: 0; transform: translateY(-8px) scale(0.7) rotate(0); } 50% { opacity: 0.22; transform: translateY(12px) scale(1) rotate(-32deg); } }
+@keyframes tour-drift3 { 0%, 100% { opacity: 0; transform: translate(0, 5px) scale(0.6); } 50% { opacity: 0.18; transform: translate(-7px, -9px) scale(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .changelog-slide-icon svg, .tour-spark { animation: none !important; } /* stop the idle/ambient loops */
+}
+.changelog-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
+.changelog-back:disabled { opacity: 0.35; cursor: not-allowed; }
+.changelog-next { min-width: 96px; } /* "Next" ↔ CTA label swap without the dots shifting */
+.changelog-dots { display: flex; gap: 4px; }
+/* Dots are real buttons (click → jump to that feature). */
+.changelog-dot {
+  width: 14px; height: 14px; padding: 0; border: 0; cursor: pointer;
+  background: none; display: grid; place-items: center;
+  transition: transform var(--t-base) var(--ease-out);
+}
+.changelog-dot::before {
+  content: ""; width: 6px; height: 6px; border-radius: 999px;
+  background: var(--border);
+  transition: background var(--t-base) ease;
+}
+.changelog-dot:hover { transform: scale(1.35); }
+.changelog-dot:active { transform: var(--press-icon); } /* BTN */
+.changelog-dot.on { transform: scale(1.25); }
+.changelog-dot.on::before { background: var(--accent); }
+
+/* SETTINGS-VIEW: the full-panel settings surface — swaps in for the thread like
+   the snippets view; reuses the shared control classes (.modal-section,
+   .switch-row, .field, .support-*, .changelog-entry…). */
+.settings-view {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 18px 16px 40px;
+}
+.settings-view-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.settings-view-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.settings-view-sub { margin: 4px 0 6px; font-size: 12.5px; color: var(--text-muted); }
+.settings-view .modal-section { margin-top: 24px; }
+.view-actions { margin-top: 14px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.about-version { margin: 0 0 10px; }
+/* "Replay the feature tour" — a real pill button (was a bare underlined link):
+   accent-soft at rest, fills to solid accent on hover; the sparkle turns + grows. */
+#replayTour { margin-bottom: 14px; }
+.replay-tour {
+  display: inline-flex; align-items: center; gap: 8px;
+  font: inherit; font-size: 12.5px; font-weight: 600;
+  color: var(--accent); background: var(--accent-soft);
+  border: 1px solid transparent; border-radius: 999px;
+  padding: 7px 14px 7px 11px; cursor: pointer;
+  transition: color var(--t-fast) ease, background var(--t-fast) ease,
+              border-color var(--t-fast) ease, transform var(--t-fast) ease,
+              box-shadow var(--t-base) var(--ease-out);
+}
+.replay-tour:hover {
+  color: #fff; background: var(--accent); border-color: var(--accent);
+  transform: translateY(-1px); box-shadow: var(--shadow-pop);
+}
+.replay-tour:active { transform: var(--press); } /* BTN */
+.replay-tour-spark { display: grid; place-items: center; width: 15px; height: 15px; }
+.replay-tour-spark svg {
+  width: 15px; height: 15px; display: block;
+  transition: transform var(--t-slow) var(--ease-bounce);
+}
+.replay-tour:hover .replay-tour-spark svg { transform: rotate(90deg) scale(1.12); }
+
+/* "Companion preview" — opens the cinematic intro overlay. Reuses the .replay-tour
+   pill, forced onto its OWN line below the tour-replay pill (display:flex). Its play
+   glyph just scales on hover (no 90° turn, which would point the triangle down). */
+.preview-launch { display: flex; width: fit-content; margin-bottom: 14px; }
+.preview-launch:hover .replay-tour-spark svg { transform: scale(1.14); }
+
+/* Primary-button loading state — inline spinner before the label (reuses scs-spin). */
+.btn-primary.is-loading { pointer-events: none; opacity: 0.85; }
+.btn-primary.is-loading::before {
+  content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 7px; vertical-align: -2px;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: scs-spin 0.6s linear infinite;
+}
+
+/* Show/hide-password toggle for API key fields. */
+.password-wrapper { position: relative; }
+/* Reserve room so the key text never runs under the eye — in EVERY context. The
+   second selector outranks `#settings .field { padding: 7px 10px }` (1,1,0), which
+   would otherwise clobber padding-right back to 10px in the gear dialog and let the
+   text overlap the icon. */
+.password-wrapper .field,
+#settings .password-wrapper .field { padding-right: 40px; }
+.toggle-password-btn {
+  /* Fixed-size button vertically centered with margin-block:auto between top:0/bottom:0 —
+     NO translate. The old `top:50% + translateY(-50%)` meant every transform state (the
+     :active press) had to re-include the translate or the eye dropped through the text.
+     With centering decoupled from transform, the press is a pure scale around the button's
+     own center, so the icon shrinks in place and never moves vertically. */
+  position: absolute; right: 8px; top: 0; bottom: 0; margin-block: auto;
+  height: 24px; width: 24px; /* icon-sized — a wider box ate into the text→eye gap */
+  background: none; border: 0; padding: 0;
+  display: grid; place-items: center;
+  color: var(--text-muted); cursor: pointer;
+  opacity: 0.7; transition: opacity var(--t-fast) ease, color var(--t-fast) ease;
+}
+.toggle-password-btn:hover { opacity: 1; color: var(--text); }
+/* Empty key field → nothing to reveal: gray out + block interaction. Driven
+   purely by the native :disabled state (set in sidepanel.js); the base rule's
+   opacity transition makes the 0.7 ↔ 0.4 fade smooth. */
+.toggle-password-btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+  cursor: not-allowed;
+}
+.toggle-password-btn svg { width: 17px; height: 17px; display: block; }
+.field-hint { margin: 8px 0 0; font-size: 11px; color: var(--text-faint); line-height: 1.5; }
+.linklike {
+  display: inline; padding: 0; border: 0; background: none;
+  font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline;
+}
+.linklike:hover { color: var(--accent-hover); }
+
+/* SHORTCUT-UI: the open-panel row shows the LIVE binding as keycap chips next to
+   a quiet pill button (the old underlined link read as a bare hyperlink). The
+   thicker bottom border gives the chips a physical keycap profile. */
+.shortcut-controls { display: inline-flex; align-items: center; gap: 9px; }
+.kbd-combo { display: inline-flex; align-items: center; gap: 4px; }
+.kbd-combo kbd {
+  font-family: var(--font-mono); font-size: 10.5px; line-height: 1;
+  padding: 4px 6px; border-radius: 6px;
+  background: var(--surface-2); color: var(--text-muted);
+  border: 1px solid var(--border); border-bottom-width: 2px;
+}
+.kbd-combo .kbd-unset { font-size: 11px; font-style: italic; color: var(--text-faint); }
+/* Quiet pill button — small bordered secondary action (reusable). */
+.btn-quiet {
+  font: inherit; font-size: 11.5px; font-weight: 600;
+  color: var(--text-muted); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 7px;
+  padding: 4px 10px; cursor: pointer;
+  transition: color var(--t-fast) ease, border-color var(--t-fast) ease,
+              background var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.btn-quiet:hover { color: var(--accent); border-color: var(--accent); background: var(--surface-hover); }
+.btn-quiet:active { transform: var(--press); } /* BTN */
+.modal-actions { margin-top: 20px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.save-status { margin-right: auto; font-size: 12px; color: var(--accent); }
+.btn-primary {
+  background: var(--accent); color: #FFFFFF;
+  font: inherit; font-weight: 600;
+  border: 0; border-radius: 9px; padding: 9px 18px; cursor: pointer;
+  transition: background var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-primary:active { transform: var(--press); } /* BTN */
+
+/* ---- First-run onboarding (API key) -------------------------------- */
+
+.onboarding { width: min(360px, 92%); text-align: center; }
+.onboard-logo { width: 44px; height: 44px; margin: 2px auto 14px; }
+.onboard-logo svg { width: 44px; height: 44px; display: block; }
+.onboard-title { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
+.onboard-sub { margin: 0 0 16px; font-size: 12.5px; color: var(--text-muted); line-height: 1.55; }
+.onboard-sub code { font-family: var(--font-mono); font-size: 11.5px; color: var(--text); }
+.onboarding .field-label,
+.onboarding .field-hint { text-align: left; }
+.onboard-more { display: inline-block; margin: 12px 0 2px; font-weight: 600; text-decoration: none; }
+.onboard-more:hover { text-decoration: underline; }
+#onboardError { color: var(--danger); }
+.onboard-actions {
+  margin-top: 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+
+/* ---- Mic permission prompt (branded orange/black, blurred backdrop) - */
+.mic-prompt { width: min(320px, 92%); text-align: center; }
+.mic-prompt::backdrop { background: var(--backdrop-strong); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); } /* THEME */
+.mic-prompt-icon {
+  width: 52px; height: 52px; margin: 2px auto 14px;
+  display: grid; place-items: center; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent);
+}
+.mic-prompt-icon svg { width: 26px; height: 26px; }
+.mic-prompt-title { margin: 0 0 7px; font-size: 17px; font-weight: 600; }
+.mic-prompt-sub { margin: 0 0 20px; font-size: 12.5px; color: var(--text-muted); line-height: 1.55; }
+.mic-prompt-actions { display: flex; flex-direction: column; gap: 9px; }
+.mic-prompt-actions button {
+  font: inherit; font-weight: 600; font-size: 13px;
+  border-radius: 999px; padding: 10px 16px; cursor: pointer; border: 1px solid transparent;
+  transition: background var(--t-fast) ease, transform var(--t-fast) ease, border-color var(--t-fast) ease, color var(--t-fast) ease;
+}
+.mic-prompt-actions button:active { transform: var(--press); } /* BTN */
+.mic-allow-always { background: var(--accent); color: #FFFFFF; }        /* orange primary */
+.mic-allow-always:hover { background: var(--accent-hover); }
+.mic-allow-once { background: transparent; color: var(--text); border-color: var(--border); }
+.mic-allow-once:hover { background: var(--surface-hover); }
+.mic-deny { background: transparent; color: var(--text-muted); }
+.mic-deny:hover { color: var(--text); }
+
+/* ---- Sign in with Google (Gemini OAuth) ---------------------------- */
+
+.google-btn {
+  margin-top: 10px; width: 100%;
+  display: flex; align-items: center; justify-content: center; gap: 9px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 9px;
+  padding: 9px 12px; font: inherit; font-weight: 600; cursor: pointer;
+  transition: background var(--t-fast) ease, border-color var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.google-btn:hover { background: var(--surface-hover); border-color: var(--text-faint); }
+.google-btn:active { transform: var(--press); } /* BTN: 0.98 → shared 0.97 (imperceptible) */
+.google-btn:disabled { opacity: 0.6; cursor: default; }
+.google-btn .g-logo { width: 16px; height: 16px; display: block; flex: none; }
+.google-btn.signed-in { border-color: var(--accent); }
+#googleStatus[data-kind="ok"] { color: var(--tok-string); }
+#googleStatus[data-kind="err"] { color: var(--danger); }
+
+/* ---- Delete-chat confirmation (oval / pill buttons) ---------------- */
+
+.confirm { width: min(304px, 92%); text-align: center; }
+.confirm[open] { animation: confirm-in var(--t-slow) var(--ease-bounce); } /* UI-POLISH: shared bounce token */
+.confirm-title { margin: 0 0 5px; font-size: 15px; font-weight: 600; line-height: 1.45; }
+.confirm-sub { margin: 0 0 22px; font-size: 12.5px; color: var(--text-muted); }
+
+.confirm-actions { display: flex; gap: 12px; }
+.confirm-actions button {
+  flex: 1;
+  font: inherit; font-weight: 600; font-size: 13px;
+  border-radius: 999px; /* oval / pill — rounded, not an actual circle */
+  padding: 11px 18px; cursor: pointer;
+  transition: transform var(--t-base) var(--ease-out), box-shadow var(--t-base) ease,
+              filter var(--t-base) ease, background var(--t-base) ease, border-color var(--t-base) ease;
+}
+.confirm-actions button:hover { transform: translateY(-2px); }
+.confirm-actions button:active { transform: translateY(0) var(--press); } /* BTN: 0.96 → shared 0.97 */
+
+/* Cancel (left) = black bg / white text. Delete (right) = white bg / black text. */
+.btn-cancel { background: var(--text); color: var(--bg); border: 1px solid var(--text); }
+.btn-cancel:hover { filter: brightness(1.18); box-shadow: var(--shadow-pop); } /* THEME: hover depth now reads in dark too */
+.btn-delete { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+.btn-delete:hover { border-color: var(--text-faint); box-shadow: var(--shadow-pop); } /* THEME */
+
+@keyframes confirm-in {
+  from { opacity: 0; transform: scale(0.9) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* ---- Config row: custom model + task dropdowns --------------------- */
+
+.config { position: relative; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px 9px; }
+.dropdown { position: static; } /* menus anchor to .config so they never clip */
+.dropdown[data-name="model"] { flex: 1 1 100%; }
+.dropdown:not([data-name="model"]) { flex: 1 1 0; min-width: 0; }
+
+.dd-trigger {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%;
+  font: inherit; font-size: 11.5px; color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 7px 9px;
+  cursor: pointer;
+  transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease, background var(--t-fast) ease;
+}
+.dropdown[data-name="model"] .dd-trigger { font-weight: 600; }
+.dd-trigger:hover { border-color: var(--text-faint); }
+.dropdown.open .dd-trigger { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.dd-value { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-chevron { flex: none; display: grid; place-items: center; color: var(--text-faint); transition: transform var(--t-base) ease; }
+.dd-chevron svg { width: 13px; height: 13px; }
+.dropdown.open .dd-chevron { transform: rotate(180deg); }
+
+.dd-menu {
+  position: absolute;
+  left: 0; right: 0; bottom: calc(100% + 8px);
+  z-index: 60;
+  max-height: 264px; overflow-y: auto;
+  scroll-behavior: smooth; -webkit-overflow-scrolling: touch; will-change: transform; /* smooth list-menu scroll + momentum + GPU layer */
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  transform-origin: bottom center;
+}
+.dd-menu[hidden] { display: none; }
+.dropdown.open .dd-menu { animation: dd-in var(--t-base) var(--ease-out); }
+
+.dd-group-label {
+  padding: 8px 10px 4px;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--text-faint);
+}
+.dd-option {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border-radius: 8px;
+  font-size: 13px; color: var(--text); cursor: pointer;
+  transition: background var(--t-fast) ease, color var(--t-fast) ease;
+}
+.dd-option-label { flex: 1; }
+.dd-option:hover, .dd-option.active { background: var(--surface-hover); }
+.dd-option[aria-selected="true"] { color: var(--accent); font-weight: 600; }
+.dd-check { flex: none; display: grid; place-items: center; opacity: 0; color: var(--accent); }
+.dd-check svg { width: 15px; height: 15px; }
+.dd-option[aria-selected="true"] .dd-check { opacity: 1; }
+/* Retired/unavailable model — greyed and inert (no hover, no pointer), with a small tag. */
+.dd-option-disabled { color: var(--text-faint); cursor: default; }
+.dd-option-disabled:hover { background: transparent; }
+.dd-option-tag {
+  flex: none; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+  color: var(--text-faint); border: 1px solid var(--border); border-radius: 999px; padding: 1px 6px;
+}
+
+@keyframes dd-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
+/* UI-POLISH: menus now LEAVE gracefully too — the open state used to snap to
+   display:none in one frame. sidepanel.js adds .dd-leave, waits ~--t-fast, then hides. */
+.dd-menu.dd-leave { pointer-events: none; animation: dd-out var(--t-fast) var(--ease-inout) both; }
+@keyframes dd-out { to { opacity: 0; transform: translateY(4px) scale(0.99); } }
+
+/* ---- Settings theme switch ----------------------------------------- */
+
+.switch-row {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 4px 0 10px; font-size: 13px;
+}
+.switch {
+  position: relative; flex: none;
+  width: 40px; height: 22px;
+  border: 0; border-radius: 999px;
+  background: var(--border); cursor: pointer; padding: 0;
+  transition: background var(--t-base) ease;
+}
+.switch[aria-checked="true"] { background: var(--accent); }
+.switch .knob {
+  position: absolute; top: 2px; left: 2px;
+  width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3);
+  transition: transform var(--t-base) var(--ease-out);
+}
+.switch[aria-checked="true"] .knob { transform: translateX(18px); }
+
+/* ---- Error / configuration cards ----------------------------------- */
+
+.error-card {
+  display: flex; flex-direction: column; gap: 11px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  /* ANIM: AI error pop-ups now use a gentle fade-and-scale (was a plain slide) — shared
+     `pop-in` keyframe, transform/opacity only, eased from the shared tokens. */
+  animation: pop-in var(--t-base) var(--ease-out) both;
+}
+/* ANIM: shared gentle fade-and-scale entrance for transient pop-ups. */
+@keyframes pop-in { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+.error-head { display: flex; align-items: center; gap: 10px; }
+.error-icon {
+  flex: none; width: 32px; height: 32px;
+  display: grid; place-items: center; border-radius: 9px;
+  background: var(--accent-soft); color: var(--accent);
+}
+.error-icon svg { width: 18px; height: 18px; }
+.error-title { font-family: var(--font-sans); font-weight: 600; font-size: 13.5px; }
+.error-msg { font-family: var(--font-sans); font-size: 12.5px; color: var(--text-muted); line-height: 1.55; }
+.error-action {
+  align-self: flex-start;
+  font-family: var(--font-sans); font-size: 12px; font-weight: 600;
+  color: #fff; background: var(--accent);
+  border: 0; border-radius: 8px; padding: 7px 14px; cursor: pointer;
+  transition: background var(--t-fast) ease, transform var(--t-fast) ease;
+}
+.error-action:hover { background: var(--accent-hover); }
+.error-action:active { transform: var(--press); } /* BTN */
+
+.tool-btn.copied { color: var(--accent); }
+.hint[data-kind="offline"] { color: var(--danger); }
+
+/* UI-POLISH: uniform tactile press on the small controls that lacked one — every
+   clickable now answers with the same compact scale-down the icon buttons use. */
+.chip-expand:active, .chip-x:active, .snippet-pin:active, .snippet-explain:active,
+.snippet-del:active, .copy-btn:active, .image-thumb-x:active, .capture-x:active,
+.retry-cancel:active, .smartcopy-btn:active:not(:disabled) { transform: var(--press-icon); } /* BTN */
+/* Position is from top/bottom now, so the press is a pure scale — no translate to preserve. */
+.toggle-password-btn:active { transform: var(--press-icon); } /* BTN */
+/* UI-POLISH: disabled now reads as disabled — Smart-Copy buttons only changed the cursor. */
+.smartcopy-btn:disabled { opacity: 0.65; }
+
+/* ---- Scrollbar ------------------------------------------------------ */
+
+/* Minimalist scrollbars: invisible track, thin rounded semi-transparent thumb that
+   darkens on hover. Theme-aware (dark uses a light thumb). */
+.thread::-webkit-scrollbar,
+.snippets::-webkit-scrollbar,
+.settings-view::-webkit-scrollbar,
+.code-pre::-webkit-scrollbar { width: 8px; height: 8px; }
+.thread::-webkit-scrollbar-track,
+.snippets::-webkit-scrollbar-track,
+.settings-view::-webkit-scrollbar-track,
+.code-pre::-webkit-scrollbar-track { background: transparent; }
+.thread::-webkit-scrollbar-thumb,
+.snippets::-webkit-scrollbar-thumb,
+.settings-view::-webkit-scrollbar-thumb,
+.code-pre::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.2); border-radius: 999px;
+  border: 2px solid transparent; background-clip: padding-box;
+}
+.thread::-webkit-scrollbar-thumb:hover,
+.snippets::-webkit-scrollbar-thumb:hover,
+.settings-view::-webkit-scrollbar-thumb:hover,
+.code-pre::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, 0.35); background-clip: padding-box; }
+:root[data-theme="dark"] .thread::-webkit-scrollbar-thumb,
+:root[data-theme="dark"] .snippets::-webkit-scrollbar-thumb,
+:root[data-theme="dark"] .settings-view::-webkit-scrollbar-thumb,
+:root[data-theme="dark"] .code-pre::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2); background-clip: padding-box;
+}
+:root[data-theme="dark"] .thread::-webkit-scrollbar-thumb:hover,
+:root[data-theme="dark"] .snippets::-webkit-scrollbar-thumb:hover,
+:root[data-theme="dark"] .settings-view::-webkit-scrollbar-thumb:hover,
+:root[data-theme="dark"] .code-pre::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.35); background-clip: padding-box;
+}
+
+/* Edge fade: content fades out at the top/bottom of the scroll viewport instead of
+   hard-cutting at the border. mask-image is inherently non-blocking (captures no
+   pointer events), so it's a cleaner equivalent of top/bottom overlay divs. */
+.thread,
+.snippets,
+.settings-view {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%);
+}
+
+/* ---- Keyframes ------------------------------------------------------ */
+
+@keyframes msg-in   { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes seg-in   { from { opacity: 0; } to { opacity: 1; } }
+@keyframes empty-in { from { opacity: 0; transform: translateY(6px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes hint-in  { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes pulse    { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes shimmer  { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+@keyframes mic-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.55; transform: scale(1.1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  body.theme-ready { transition: none; }
+}

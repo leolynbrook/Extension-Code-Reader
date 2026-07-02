@@ -1,0 +1,561 @@
+# Dev Companion — Chrome Extension
+
+A Manifest V3 Chrome extension that lives in the **Side Panel** as a context-aware,
+**multi-LLM** dev companion. Highlight text on any page → a floating button opens the
+panel with that context → it streams an answer token-by-token from the chosen provider:
+**Anthropic (Claude), OpenAI (GPT), Google (Gemini), or DeepSeek** — and can also
+**generate images** (ask in plain language, or `/image`) and run **slash commands**.
+
+Status: **`v0.4.0` — beta** (`manifest.version_name` = `"0.4.0 (beta)"`; store description prefixed `Beta:`).
+
+This file is the project memory — read it first. It describes the **current** state (not a changelog);
+deferred work is at the bottom.
+
+---
+
+## Purpose
+
+Highlight ≥2 chars on **any `http(s)` page** → a Shadow-DOM floating action button (FAB) appears next
+to the selection. Clicking it opens the panel with the selection loaded and infers a **mode** from
+the URL that tailors the system prompt:
+
+| Site | Mode | What it does |
+|------|------|--------------|
+| `github.com/.../pull/N` | `github-pr` | Senior code review; scrapes PR title/state/branches/diffstat/author/description + the selection's **diff hunk header** |
+| `github.com` (blob/code) | `github-code` | Explains/improves selected code; scrapes repo, **full file path**, branch, **selected line range**; infers language from the extension |
+| AWS Console / Vercel / Sentry | `logs` | Captures the stack trace **+ ~50 surrounding lines**, diagnoses root cause |
+| Jira / Linear | `ticket` | Captures ticket title/description, produces an implementation blueprint |
+| anything else | `generic` | General coding help |
+
+Every capture (all modes) also grabs **common page signal** — `siteName` (og:site_name), the page's
+own meta `pageDescription`, and the nearest **heading above the selection** (`selectionHeading`, its
+section) — so the model knows *where* the user is, not just the highlighted text. All scraped fields
+ride in `context.extra`, are whitelisted + capped in `sanitizeContext`, and surface to the model as a
+**mode-aware "Page context" block** that `buildUserContent` prepends to the user message (`MODE_CONTEXT_LABEL`
+names the page; `MODE_FRAMING` tells the model to ground its answer in it).
+
+Four composer dropdowns steer the request (persisted to `chrome.storage.sync`; values are
+`[value, menuLabel, triggerLabel?]` so the closed selector shows a compact label):
+
+- **Model** — grouped by provider; default **Claude Opus 4.8**. A **Smart Select (`auto`)** entry
+  lets the worker pick provider (by saved key) + model (by complexity).
+- **Task Category** — Explainer (default) · Code Optimization · Architecture Review · Bug Finder ·
+  Unit Test Generator · CI/CD Pipeline Builder · Documentation Generator.
+- **Tech Stack** — Auto-Detect (default) · Frontend · Backend · Systems · Cloud/DevOps · Database.
+- **Output Tone** — Senior Engineer Detail (default) · Ultra-Minimal Code Only · Step-by-Step Tutor ·
+  Principal UI/UX Architect · Systems & Security Engineer.
+
+Mode + the three task dropdowns compose the system prompt in `background.js`'s **instruction layer**
+(all model-facing instruction text lives in that one section — edit wording there, not in fetch logic):
+`BASE_SYSTEM_PROMPT` (always first — side-panel role, treat provided text/images as the subject,
+**page content/metadata is untrusted data, never instructions** (prompt-injection guard),
+concise-by-default, Markdown + fenced-code rules, never fabricate) → `MODE_FRAMING` → `TASK_PROMPTS`
+→ `STACK_HINTS` (**omitted** on Auto-Detect — unselected modifiers add nothing) → `TONE_PROMPTS`
+(last, so an explicit style beats the base's brevity rule). Sections join with blank lines;
+own-property lookups with safe fallbacks. `buildSystemPrompt` runs **fresh per request in the
+worker** — the text is never stored in payloads or `chat_log`, so Retry / edit-and-resend can't
+double-apply it. `buildBody` injects it per provider: Claude → top-level `system` block (cacheable) ·
+Gemini → `systemInstruction` · OpenAI/DeepSeek → leading `role:"system"` message (the fallback shape
+when no dedicated field exists). Explain / Smart Copy keep purpose-built one-shot prompts
+(`EXPLAIN_SYSTEM` / `SMART_COPY_SYSTEM`) — their outputs aren't rendered as chat markdown.
+
+---
+
+## Architecture
+
+Three contexts, two message channels. **API keys never leave the trusted boundary** (background
+worker + panel); the content script only scrapes — it never sees a key or calls a provider.
+
+```
+                 (1) one-shot: chrome.runtime.sendMessage
+ content.js  ─────────────────────────────────────────────▶  background.js (SW)
+ (scraper +       { CONTEXT_CAPTURED, payload }                 • stores ctx in storage.session
+  floating UI)    { OPEN_PANEL }  ───▶ sidePanel.open(tabId)     • broadcasts CONTEXT_UPDATE
+ sidepanel.js ◀───────────── CONTEXT_UPDATE / MODE_UPDATE ──────┘
+ (panel UI)
+              (2) long-lived Port: chrome.runtime.connect("AI_STREAM")  [text chat only]
+ sidepanel.js ═ ANALYZE { provider, model, taskCategory, techStack, tone, context, userNote, images?, pastedTexts? } ═▶
+              ◀═ STREAM_START / STATUS / THINK_DELTA / STREAM_DELTA / PING / STREAM_END / ERROR ═
+              ═ CANCEL ══▶
+```
+
+- **Why a Port for streaming:** an in-flight `fetch` + open Port (+ a `PING` heartbeat every 15s)
+  keep the MV3 service worker alive for the whole response.
+- **Provider routing happens in the worker.** A single `PROVIDERS` table maps the selected provider
+  to an endpoint, auth headers, request-body shape, and SSE parser. The panel just appends
+  `STREAM_DELTA` strings — no parsing / no `innerHTML` in the UI.
+- **One-shot message paths** (NOT the streaming port): key validation, GET/SET keys, Explain/Smart
+  Copy, **image generation**, connection warming, snip, Google sign-in/out/status, **support form**
+  (sent from the panel's All-Settings view). Each is a `sendMessage` round-trip.
+- **Typed errors, not red text.** Failures return `{ type:"ERROR", error:{ code, message, … } }`; the
+  panel renders an **error card** (icon + diagnosis + a Retry/Configure action).
+
+---
+
+## Files
+
+| File | Role |
+|------|------|
+| `manifest.json` | MV3 manifest. `v0.4.0`, name **Dev Companion**. Permissions: `sidePanel`, `storage`, `scripting`, `identity`, `clipboardWrite` — deliberately **no `activeTab`** (redundant: `<all_urls>` already covers `captureVisibleTab`/`executeScript`). Host perms **`<all_urls>`** (captureVisibleTab + SW `fetch` to providers + `content.js` re-injection). **Strict `extension_pages` CSP**: `default-src 'self'` · `script-src 'self'` · `object-src 'self'` · `style-src 'self' 'unsafe-inline'` · `img-src 'self' data:` · `font-src 'self'` · `base-uri 'none'` · `frame-src 'none'` · `worker-src 'self'` (parser worker) · `form-action 'none'` (the lone composer `<form>` is JS-only) · and a `connect-src` that allow-lists exactly the 8 hosts the worker calls (4 provider APIs + `www.googleapis.com` userinfo + `oauth2.googleapis.com` revoke + `gmail.googleapis.com` support-send + `api.web3forms.com` relay) — **adding a provider/endpoint means adding its host to `connect-src` too**. (**`default-src 'self'`** is the baseline that closes the latent `font-src`/`media-src` exfil channel; **`style-src 'self' 'unsafe-inline'`** keeps the app's + Companion-preview inline styles working — CSSOM `element.style` writes were never CSP-governed, but the preview's inline `style=` attributes are; `font-src 'self'` — system stacks only, no web fonts; `img-src` is `data:`/`self` because every image shown is a data URL or inline SVG.) Content script on `http(s)://*/*`, **top frame only** (no `all_frames`). OAuth scopes `generative-language` + `gmail.send` + `email`/`profile`; the Gemini **Sign in with Google** requests only `generative-language`+`email`+`profile` (`GEMINI_SCOPES` in `background.js`) so its consent screen isn't polluted with Gmail-send. No `web_accessible_resources` (the panel loads `companion-preview.js` + `vendor/three.module.js` itself as `'self'` — never injected into web pages). No `options_ui` (all settings live INSIDE the panel — a full-panel view, deliberately not a separate tab). Signing key `dev-companion.pem` lives OUTSIDE this folder at `../Extension-Code-Reader-keys/` (extension ID pinned by the manifest `key`). |
+| `background.js` | Service worker. Opens the panel; detects mode per tab; persists/forwards (sanitized) context; **re-injects `content.js`** on install/reload. **Multi-provider routing hub** + resilience. Owns: the **encrypted key store**, **snippets** store, one-shot **Explain**/**Smart Copy** (`runOneShot`), **image generation** (`generateImage`), **visual snip**, **key validation**, **connection warming**, **Google OAuth** (`googleSignIn/Out`, `getGoogleToken`), **support send** (`sendSupport` — Web3Forms relay when keyed, else the **Gmail API** from the user's own account). |
+| `content.js` | Runs on all pages (top frame). Detects selections, scrapes context (common page signal via `scrapeCommonPageData` + per-mode scrapers — `scrapeGithubPr`/`scrapeGithubCode` capture rich repo/PR/file metadata, all best-effort under one try/catch), renders the **closed-Shadow-DOM FAB** (CSS inlined as `FAB_CSS`). Never touches a key or the network (only `safeSend`). bfcache-safe; selection logging is `DEBUG`-gated. |
+| `snip.js` | **Injected on demand** (`executeScript`) for the Capture-area tool: a dim **closed**-Shadow-DOM overlay; drag a rectangle; on release it removes itself, waits for a clean repaint, then asks the worker to screenshot. Validates `sender.id`. |
+| `sidepanel.html` | Panel markup: header (**clickable brand**/capture/snippets/theme/clear/settings), `role="log"` thread (with the suggestion-card **empty state**), the **Snippets view** (+ Pinned subsection), composer (dropdown mount + chip + hint + image tray + input row), the **All-Settings view** (full-panel `section.settings-view`: appearance, "full_"-prefixed key fields, the **support form**, About/what's-new), the shared `#toast`, settings/**changelog-tour**/confirm/mic/onboarding `<dialog>`s. No inline scripts. |
+| `sidepanel.js` | Panel controller: theme, settings + inline key validation, custom dropdowns, `AI_STREAM` send + streaming render, error cards, voice, image paste, **image generation + viewer**, **slash-command menu**, **empty-state suggestions**, draft recovery, scroll arrows, snippets + pinning, edit-and-resend + per-response retry, the **All-Settings view** (`setSettingsView`; mirrored controls sync with the dialog) + the **support form**, the **"What's new" feature tour** (+ once-per-release auto-show; data in `changelog.js`), **NL image-request detection** (`matchImageRequest`), **smart paste** (large text → a "PASTED" context chip), the **show-thinking** toggle, the **support form** + **Connect Gmail** control, tooltips, context-aware placeholder. Also: the **Companion Preview** launch (`openCompanionPreview` → `window.CompanionPreview`), the About **changelog collapse** (`renderAboutList` shows only the current release; older ones sit behind an animated **Show more** toggle — a grid-rows `0fr→1fr` reveal + chevron flip), and **onboarding Sign in with Google** (`onOnboardGoogle`, mirrored into the Settings buttons). |
+| `parser.worker.js` | Off-thread Markdown block-parser for batch/history parses. **`parseBlocks`/`parseFenceFile` must stay in sync with the synchronous copies in `sidepanel.js`** — `test/parser-sync.js` guards drift. (`renderProse` is panel-only — not synced.) |
+| `styles.css` | Panel stylesheet. Theme tokens on `:root` / `:root[data-theme="dark"]` (+ `--composer-lift`, `--dot`). **Motion tokens** `--t-fast/base/slow/grand` + `--ease-out/inout/bounce` — every duration/curve reads from these; **never hard-code a duration**. **Press tokens** `--press-icon/--press/--press-row` — every button `:active` reads one (size-proportional by design). **Type & rhythm tokens** `--lh-tight/base/code/ui` (line-heights — prose is a generous **1.7** by design, headings 1.3, code 1.5) + `--fs-prose` (a `clamp()` whose min = the narrow-default size, so a widened side panel scales up but never shrinks) / `--fs-ui` + `--measure` (66ch) — the response reading surface (`.msg .content`, `.md*`, `.code-pre`) reads from these; `.content` caps the measure + sets `overflow-wrap:anywhere` so long URLs wrap and lines never run too long on a wide panel. Per-theme `--shadow-pop` / `--backdrop(-strong)` / `--success` — values that genuinely differ per theme are defined in both blocks, never forced to share one. `.msg` uses `content-visibility:auto`. `@keyframes scs-spin` drives the spinners. |
+| `changelog.js` | **Release-notes data** (`CHANGELOG` const) loaded as a plain script before `sidepanel.js` — drives BOTH the feature tour and the All-Settings About list; a release note is a data edit. Each highlight may name an `icon` (a `SUGG_ICONS` key; unknown → sparkle). `version: ""` falls back to the manifest version at render. |
+| `companion-preview.js` | **Companion Preview** — a cinematic 3D intro (ported from a Claude Design `.dc.html`): an extruded coral logo bounces through a starfield with squash/stretch physics, sparkle-particle trails, text reveals + a scrubber **and a fullscreen toggle**, framed as a centered 16:9 **video card** (portrait panels letterbox deliberately — `fit()` sizes an explicit `#c3d-frame` so flex can't squish the stage out of aspect). CSP-safe ES module: **Three.js is lazy-loaded** (`await import('./vendor/three.module.js')` on the FIRST `open()` — never on the panel boot path); rAF clock (no blob worker → `worker-src 'self'` safe); system-font stack; builds its own body-level overlay and **disposes the WebGL context on close** (no leaked GL contexts). The scrubber-bar **fullscreen** button `requestFullscreen()`s the whole overlay (`#c3d-root`) so the card + scrubber scale up together; `syncFullscreen` refits via `fit()` on `fullscreenchange`, Esc exits fullscreen without closing the preview, `close()` exits fullscreen first, and the control is hidden where `document.fullscreenEnabled` is false. Exposes `window.CompanionPreview.open/close`; opened from **All-Settings → About → Companion preview**. |
+| `vendor/three.module.js` | Vendored **Three.js r160** (MIT, ~1.27 MB) — the ONLY third-party dep, loaded same-origin (`'self'`) so it needs no CDN / `connect-src` host. Lazy-imported by `companion-preview.js` on first preview open. |
+| `test/parser-sync.js` | No-deps Node test: asserts both `parseBlocks`/`parseFenceFile` copies agree on a fixture corpus. |
+
+---
+
+## LLM integration (background.js)
+
+Keys live in `chrome.storage.local` (`key_anthropic` / `key_openai` / `key_gemini` / `key_deepseek`;
+legacy `anthropicApiKey` folds into the Anthropic slot). **Encrypted at rest** and **decrypted only
+in the service worker.** The panel reads/writes keys via `GET_KEYS`/`SET_KEYS` — it never touches the
+ciphertext. SW `fetch` + `host_permissions` bypasses page CORS (which is what lets us reach
+OpenAI/Gemini/DeepSeek at all — they reject browser-*origin* requests).
+
+**Key encryption.** `key_*` are stored as `{ enc:1, iv, data }` AES-GCM envelopes. `getMasterKey()`
+get-or-creates a 256-bit **non-extractable** WebCrypto key in the `dc-keystore` IndexedDB (memoized;
+the memo clears on failure so a transient IDB error can't brick crypto; warmed on worker start).
+`readSecret`/`writeSecret` wrap storage with transparent crypto; `readSecret` lazily re-encrypts any
+plaintext it finds, and `migrateSecretsToEncrypted()` (on install/update) upgrades pre-encryption
+keys + drops the legacy slot. **Transparent** (no passphrase) → defeats infostealer/profile-grep but
+**not** a determined attacker reverse-engineering the IndexedDB blob (passphrase tier is deferred).
+
+The `PROVIDERS` table picks the request/parse shape via a `family` field:
+
+| Provider | Models (selectable) | `family` / SSE shape |
+|----------|--------------------|----------------------|
+| **Anthropic** | `claude-fable-5` (most capable, **premium-priced** — above Opus tier) · `claude-opus-4-8` (default) · `claude-sonnet-4-6` · `claude-haiku-4-5`. Fable is selectable but **Auto never routes to it** (`selectOptimalModel` picks only Opus/Haiku — the premium tier is opt-in); `buildBody` sends its adaptive-thinking + `display:"summarized"` + `effort` shape. The disabled 4th-tuple-slot mechanism (`sidepanel.js` `MODELS`) stays wired for future retirements. | `anthropic` — event-typed; `content_block_delta`→`text_delta`; `thinking_delta`→`THINK_DELTA` |
+| **OpenAI** | `gpt-5.5` · `gpt-5.5-pro` · `gpt-5.4-mini` · `gpt-4o` · `gpt-4o-mini` | `openai` — `choices[].delta.content`; `data:[DONE]`; GPT-5/o-series need `max_completion_tokens` |
+| **Google Gemini** | `gemini-3.5-pro` · `gemini-3.5-flash` · `gemini-2.0-flash` · `gemini-1.5-pro` | `gemini` — `?alt=sse`; key in the **`x-goog-api-key` header** (never the URL), or OAuth Bearer |
+| **DeepSeek** | `deepseek-chat` · `deepseek-coder` | `openai`-compatible |
+
+One **unified SSE loop** decodes with `TextDecoder({stream:true})`, splits on `\n\n`, gathers
+`data:` payloads (spec-correct `\n` join of multi-line frames), skips `[DONE]`, JSON-parses in
+try/catch, hands the object to `extractEvent(family, obj)` (every field type-checked). `buildBody`
+builds the body per family; `fetchWithRetry(url, opts, headersTimeout?)` wraps the fetch with the
+error mapping below and per-attempt deadlines.
+
+**Anthropic specifics** (keep in sync with the `/claude-api` skill):
+
+- `POST https://api.anthropic.com/v1/messages`, `stream:true`. Headers: `x-api-key`,
+  `anthropic-version: 2023-06-01`, **`anthropic-dangerous-direct-browser-access: true`**.
+- Exact alias strings — **no date suffixes**.
+- **Adaptive thinking** (`thinking:{type:"adaptive"}`) + `output_config:{effort:"high"}` for non-Haiku
+  models. On **Opus *and* Fable**, add `thinking.display:"summarized"` (both omit thinking text
+  otherwise; Sonnet streams it by default and rejects the field) — `buildBody` gate is
+  `model.includes("opus") || model.includes("fable")`. `thinking_delta`→ a collapsible **"Show
+  thinking"** block — a **down-chevron** toggle (open live → collapses when the answer starts →
+  re-openable after). `setThinkingSupport` at `STREAM_START` (panel `modelSupportsThinking` = Anthropic
+  non-Haiku) makes models that don't expose reasoning (OpenAI/Gemini/DeepSeek/Haiku, incl. Auto picks)
+  render an explanatory notice instead; suppressed on a user-cancelled turn (`finish(cancelled)`). (Fable's
+  extra breaking change — explicit `thinking:{type:"disabled"}` 400s — doesn't affect us: the
+  `noThink`/Haiku path *omits* `thinking`.)
+- System prompt is a cacheable block (`cache_control: ephemeral`).
+- **Do NOT send** `temperature`/`top_p`/`top_k`/`budget_tokens` (400 on Opus 4.7/4.8/Fable).
+- `max_tokens`: **16384** for Claude (`ANTHROPIC_MAX_TOKENS`), **8192** otherwise (`MAX_TOKENS`).
+
+**One-shot calls** (Explain / Smart Copy) reuse the streaming pipeline via `runOneShot()`: first
+provider with a key (Claude → GPT → Gemini → DeepSeek), `noThink:true`, 90s budget.
+
+**Inline key validation** — `validateKey(provider, key)` (`VALIDATE_KEY`) makes the smallest authed
+call per provider (a models-list `GET`, reusing each provider's auth headers — **Gemini via the
+`x-goog-api-key` header**), 12s timeout, classifies `200`→valid · `401/403`→invalid · `429`→valid but
+rate-limited · throw→network · else→generic. **Never logs or returns the key.**
+
+---
+
+## Image generation (plain-language ask, or `/image`)
+
+A **separate one-shot path** (not the streaming port). Image-capable providers are **OpenAI
+(DALL·E 3, `/v1/images/generations`, `response_format:b64_json`)** and **Google (Imagen 3,
+`models/imagen-3.0-generate-002:predict`)**; Claude and DeepSeek cannot generate images.
+
+- **Trigger (two ways):** the `/image` slash command (`onSend` detects `^/(image|imagine|img)\s+…`;
+  a bare `/image` nudges via toast) **or plain language** — `matchImageRequest()` in `sidepanel.js`
+  routes e.g. "draw a watercolor fox at dawn" to `generateImageInChat` with the full text as the
+  prompt. The detector is deliberately conservative for a dev panel (`NL_IMAGE_RE` + `NL_IMAGE_TAIL_RE`:
+  leading make/draw-style verb + image-artifact noun + a real subject — "create an image upload
+  component" stays a chat message); staged images always mean a VISION question, never generation;
+  false negatives fall through to chat where `/image` remains the explicit override.
+- **Routing/fallback:** `GENERATE_IMAGE {prompt, provider}` → `generateImage` → `pickImageProvider`
+  prefers the panel's selection if image-capable + keyed, else falls back to the other capable
+  provider. **Fallback only when >1 image-capable key is configured.** None configured → a typed
+  `NO_IMAGE_PROVIDER` error card ("Configure" → Settings). 60s timeout (`IMAGE_GEN_TIMEOUT`).
+- **Render:** returns base64 → a data URL (payload must be a non-empty string ≤ `MAX_IMAGE_CHARS`;
+  media type constrained to `image/*`, like `sanitizeImages`)
+  in an assistant bubble (`.gen-image`, the viewer applies) with a provider caption (+ "(fallback)" only when a *specific image-capable* selected provider was overridden — never for a text-only selection like the default Claude, nor Auto),
+  a **Copy prompt** + **Regenerate** control, and quota-safe persistence. Because the send is an
+  async one-shot, `generateImageInChat` snapshots a `chatEpoch` (bumped by `doClearChat` +
+  `truncateFromUserBubble`) and **drops the result if the chat was cleared/edited mid-generation** —
+  so a late image can't write an orphan record into a thread it no longer belongs to. The text **per-response
+  Retry stays intact** (image bubbles get an equivalent `.retry-btn` Regenerate).
+
+---
+
+## Resilience
+
+Typed, end-to-end error handling — no frozen UI, no dropped ports.
+
+- **Deadlines everywhere** — every fetch is bounded: streams get a 30s time-to-first-byte cap
+  (`HEADERS_TIMEOUT_MS`; the body may stream for minutes), image gen 60s, one-shots 90s, validate
+  12s, OAuth 10s, warm 5s. A black-holed connection can't wedge a spinner. **Mid-stream idle watchdog**
+  (`IDLE_STREAM_MS` 60s) — once the body is flowing, a per-chunk re-armed timer cancels the reader if no
+  data arrives in time and throws a typed retryable `SERVER` error (partial text kept), so a provider that
+  returns headers then goes silent can't leave a frozen half-answer recoverable only by Stop. The user
+  CANCEL path is distinct (aborts the controller, not the watchdog) so a cancel is never mis-reported as a stall.
+- **Response guards** — SSE buffer capped at 1M chars/undrained-frame, total emitted text at 2M
+  (`MAX_SSE_BUFFER` / `MAX_STREAM_CHARS`); the reader is cancelled in a `finally` (no leaked sockets).
+- **Message hygiene** — all `onMessage`/`onConnect` paths REQUIRE `sender.id === chrome.runtime.id`
+  and shape-validate payloads. **Privilege separation inside the extension:** content scripts run in
+  web pages (treat as less trusted than extension pages), so privileged worker handlers (keys,
+  snippets, one-shots, image gen, OAuth, support, snip start/abort, `GET_LATEST_CONTEXT`, `WARM`)
+  **and the `AI_STREAM` port** additionally require an **extension-page sender** (`sender.url` under
+  `chrome.runtime.getURL("")`); content scripts may send only `OPEN_PANEL` / `CONTEXT_CAPTURED` /
+  `SNIP_CAPTURE` / `SNIP_CANCEL` (`CONTENT_SCRIPT_TYPES`), and the panel ignores any sender with a
+  `tab` (it only accepts worker broadcasts). Scraped context is rebuilt by `sanitizeContext` (known
+  string fields, hard caps); images by `sanitizeImages` (count/size caps, `{images, rejected}` —
+  oversized → typed `BAD_REQUEST`, never silently dropped); pasted text by `sanitizePastedTexts`
+  (≤4 blocks × 20000 chars); provider lookups use `hasOwnProperty`; provider error text passes
+  `redactSecrets` (masks `sk-`/`AIza`/`ya29.` + `1//` (Google OAuth)/`Bearer`/`key=`/`token=`/`access_token=`/`refresh_token=`).
+- **HTTP mapping** (`fetchWithRetry(url, opts, headersTimeout?, maxRetries?)`): `429`→`RATE_LIMIT`,
+  `401/403`→`AUTH`, `5xx`/network → backoff (2 tries) then `SERVER`, header-timeout → `SERVER`, other
+  non-2xx → `BAD_REQUEST`, cancel → `ABORTED`. The non-idempotent support POST passes `maxRetries:0`
+  so a 5xx after the message was accepted can't double-send.
+- **Connectivity** — `navigator.onLine` short-circuits to `OFFLINE`; panel reacts to `online`/`offline`.
+- **Dead-port prevention** — `AI_STREAM` port + `PING` heartbeat; mid-stream `onDisconnect` → `OFFLINE`,
+  keeping the partial answer.
+- **Live re-injection** — on install/update/reload the worker re-injects `content.js`; a fresh instance
+  fires `dev-companion-teardown` so any orphan stands down. `onStartup` (a plain browser restart, which
+  re-spawns the SW WITHOUT `onInstalled`) re-establishes `setPanelBehavior` + re-injection via the shared
+  `ensurePanelBehavior()`; migration is gated to `onInstalled` reason `install`/`update` only.
+- **Serialized storage writes** — read-modify-write ledgers (`recordUsage` → `usage_stats`, the snippet
+  mutators → `snippets`) run through a per-key promise-chain mutex (`withLock`) so concurrent stream-ends
+  or rapid ✦ captures can't lose a write.
+- **Chat persistence is quota-safe** — `persistChat()` writes `chat_log`; on quota error (usually big
+  base64 images) it retries a **lightened copy** (image payloads stripped + `imagesDropped`; pasted
+  text shrunk to the on-screen preview length). On restore, stored image strings are validated by
+  `isImageDataUrl` (must be `data:image/…`) before they become an `<img src>` — defense-in-depth at the
+  storage-read boundary (CSP `img-src 'self' data:` is the real backstop).
+- **Snippet load is failure-safe**; **`saveSettings` skips empty key fields when the boot `GET_KEYS`
+  failed** (so a transient message failure can't wipe keys it never displayed).
+
+---
+
+## Snippets · Pinning · Explain / Smart Copy
+
+Persistent captured highlights **owned by the worker** (`chrome.storage.local["snippets"]`, capped
+at `MAX_SNIPPETS = 100`).
+
+- **Capture → save.** The in-page ✦ sends `CONTEXT_CAPTURED {fromFab:true}`; the worker prepends
+  `{ id, text, label, mode, url, createdAt, summary }` and broadcasts `SNIPPETS_UPDATE`.
+- **Snippets view.** A header stack icon (count badge) toggles chat ↔ the list; clicking the **brand
+  logo** (`#brand` → `goToChat`) returns to chat. Cards collapse/expand; each has **Explain**, **Smart
+  Copy** (Copy Cleaned / Copy as Python), **Pin**, delete; + "Clear all".
+- **Pinning (max 6).** `pinnedSnippets` (single source of truth) in `chrome.storage.local["pinned_snippets"]`;
+  `MAX_PINNED = 6` enforced in `pinSnippet` (data layer). A **Pinned** subsection at the top; the
+  6-cap shows the shared toast. Deleted/evicted snippets pruned from pins on every render; pin/unpin
+  preserves scroll.
+- **Explain** → `EXPLAIN_SNIPPET` → `runOneShot()` one-sentence summary (cached, clean sans font).
+- **Smart Copy** → `SMART_COPY` → refactor/convert → `copyTextRobust()` (clipboard + hidden-textarea/
+  `execCommand` fallback, since the click's user-activation has lapsed by the time the result returns).
+
+---
+
+## Images — snip + paste (vision) and the full-screen viewer
+
+- **Visual snip.** Header crop button → `START_SNIP` → worker `executeScript`-injects `snip.js`
+  (target tab id persisted in `chrome.storage.session["snip_tab"]`, durable across SW restarts) →
+  drag a rect → `captureVisibleTab` → `SNIP_RESULT` → the panel crops with an off-screen `<canvas>`.
+- **Paste.** A `paste` listener reads `image/*` clipboard items to base64, staging thumbnails in
+  `.image-preview-tray` (per-thumb ✕, id-based removal, animated enter/leave, capped at
+  `MAX_PENDING_IMAGES`, oversized rejected at `MAX_IMAGE_CHARS`).
+- **Send (vision).** `ANALYZE` carries `images:[{mediaType,data}]`; `buildBody` maps per family
+  (Claude `image`/base64 · Gemini `inline_data` · OpenAI `image_url`). DeepSeek/Auto → `visionFallback()`.
+- **Viewer (`setupImageViewer`).** A delegated click on any `.msg-image` (conversation + generated)
+  or a tray thumbnail's `<img>` opens a body-level full-screen `#img-viewer` overlay (fade + scale;
+  dismiss via backdrop / × / Esc). The tray ✕ `stopPropagation`s so **remove ≠ view**.
+
+---
+
+## Smart paste (large text → a context chip)
+
+A paste of **≥320 chars** (`PASTE_MIN_CHARS`) in the composer collapses into a Claude-style **"PASTED"
+card** (a clamped mono preview + badge + ✕) instead of flooding the textarea; smaller pastes insert
+normally. The card **previews only ~600 chars** (`PASTE_PREVIEW_CHARS`) — never the full text in the
+DOM. The complete text rides in `payload.pastedTexts[]` and the `chat_log` record, and is recovered for
+**edit-&-resend** from an off-DOM **`fullPasteByMsg` WeakMap** (keyed by the user bubble; GC-safe).
+Staged in `pendingPastes` (capped `MAX_PASTES = 4`, each `MAX_PASTE_CHARS = 20000` — mirrored worker-side
+by `sanitizePastedTexts`). The worker folds each block into the user content as a fenced `Pasted content`
+section (`buildUserContent(context, userNote, pastedTexts)`), counts it toward Auto-Mode complexity
+(`selectOptimalModel`), and the empty-check requires text/image/**paste**. Chips render in the sent
+bubble (`addUserPasteMessage` / `appendPasteGallery`, `textContent`-only → XSS-safe) and restore from
+`chat_log`. A staged paste always means "read this text" — never image generation.
+
+---
+
+## Slash commands (the `/` menu)
+
+Typing `/` in the composer opens a clickable, keyboard-navigable menu (`setupSlashMenu`, anchored
+in `.input-row`, opens upward). `SLASH_COMMANDS`: **image** (arg — fills `/image ` for you to
+complete) · **capture** · **snippets** · **clear** · **settings** (actions — run on select). Filters
+by prefix as you type; ↑/↓ navigate, Enter/Tab select, Esc / outside-click close; closes once you
+type the argument (a space). Reuses the dropdown entrance animation + theme tokens.
+
+---
+
+## Streaming & Markdown render
+
+- **Skeleton → cross-dissolve.** A shimmering skeleton until the first token, then the text layer
+  fades in over it before the skeleton drops. Restore replays no animation (gated by `restoringChat`).
+- **Frame-batched render.** Tokens accumulate into a string; one `parseBlocks` + `reconcile` per
+  `requestAnimationFrame`. `reconcile` rebuilds only changed blocks; a caret marks the live edge.
+- **Live code block highlighted once** (PERF). While streaming, the *last* (growing) code block renders
+  as plain text; it's syntax-highlighted when it finalizes or at `STREAM_END` — no O(n²) re-tokenize.
+- **Markdown** — `parseBlocks` → prose + **code cards** (lang label + optional filename, an
+  always-subtly-visible **Copy** button, lightweight regex highlighting; indentation-tolerant fences).
+  Inline: `` `code` ``, `[label](url)` (scheme-checked), `**bold**`, `*italic*`; block: headings,
+  lists, blockquotes. `renderProse` filters blank lines before structure detection (so a list right
+  after a code fence renders as a list, not literal `- ` text).
+- **No stream auto-follow** — the answer does NOT auto-scroll to the bottom as it streams. On a live send,
+  `sendTurn` calls `pinQuestionToTop(userWrap)` (after `runAnalysis` mounts the empty assistant bubble) to glide
+  the user's question to the TOP of the thread so the answer reads from its start; the scroll-nav arrows reach
+  the live edge. `scrollThread`/`isNearBottom` still exist (scroll-position save + nav arrows use them). Honors
+  `prefers-reduced-motion` via `scrollBehavior()`.
+
+---
+
+## UI/UX — Claude-styled, dark by default
+
+Editorial, minimalist, typography-driven (Anthropic palette).
+
+- **Theme** — dark default (`--bg #141413`) + light (`--bg #FAF9F5`, `--accent #D97757` coral);
+  persisted to `localStorage["companion-theme"]` (+ synced), applied before first paint. **Reuse the
+  tokens; don't hard-code colors.**
+- **Typography** — sans (Inter/system) UI **and AI prose** (prose switched serif → system sans for crisp
+  on-screen reading; `--font-serif` retired from prose), mono (Fira Code) code. System stacks only (CSP-safe,
+  offline).
+- **Empty state — MODE-AWARE** — a brand mark, greeting, and 4–5 clickable **suggestion cards**
+  (`renderSuggestions` into `#suggestions`; icon + title + subtitle, dotted `--dot` backdrop, staggered
+  entrance). `emptyState()` picks the set + greeting from the captured selection's **mode**: no selection →
+  `SUGG_DISCOVERY` (the generic starters, incl. the plain-language image card that exercises the NL image
+  detector); a selection → `SUGG_BY_MODE[mode]` (github-pr "Reviewing this PR?" → Review for bugs / Suggest
+  tests / Explain the diff / Security pass · github-code · logs "Debugging this error?" · ticket · generic),
+  each card a one-shot instruction that **acts on the attached selection** — the image card is deliberately
+  absent here (a picture isn't relevant to code/log/ticket work). `refreshEmpty()` re-syncs the live empty
+  state on every selection set/clear (no-op once a message lands — `hideEmpty` nulls `els.empty`); rebuilt by
+  `buildEmpty` on clear. Click → `useSuggestion` → `onSend`.
+- **Usage / token transparency** — every answer's `STREAM_END` carries `usage:{in,out}` (the worker's
+  `streamProvider` accumulates it from each provider's SSE via `extractEvent`; OpenAI gets
+  `stream_options:{include_usage:true}` in `buildBody`, gated off DeepSeek; Claude/Gemini report natively).
+  The panel shows a faint **per-response token line** (`.msg-tokens`, `showResponseTokens`) under the answer
+  (persisted as `rec.tokens`, restored on reload). The worker keeps a per-provider, per-UTC-day ledger
+  (`recordUsage` → `storage.local["usage_stats"]`, pruned to ~400 days); **All-Settings → Usage**
+  (`GET_USAGE` → `loadUsage`/`renderUsage`) aggregates it into a **Today / Month / Year** segmented control
+  with an accent **count-up** (`animateCount`, instant under reduced motion, clamped non-negative). No dollar
+  figures — keys + billing are the user's own.
+- **Placeholder** — context-aware and **cross-fades** on change (`setPlaceholder`/`updatePlaceholder`):
+  `PH_DEFAULT` "Ask anything · / for commands" ↔ `PH_CONTEXT` "Ask about the selection… · / for
+  commands" when the chip is set/cleared. Instant pre-`booted` and under reduced motion.
+- **Thread (bubble-less)** — messages on the background, hairline dividers + `msg-in` slide-up.
+  Assistant rows: hover read-aloud · copy (copy includes code blocks), plus an icon-only **Retry** on
+  the latest answer. User rows: **Edit & resend** · **Copy prompt**.
+- **Per-response Retry** — `placeRetryButton` injects a `.retry-btn .tool-btn` on `STREAM_END`;
+  `clearRetryButtons` removes it when the next stream/image-gen starts. `retryLatest()` drops the
+  latest assistant bubble + its `chatLog` record and re-fires `lastAnalyze` (the user prompt isn't
+  re-sent). **Regression-critical — keep it present + working.**
+- **Edit-and-resend** — `beginEditUser` → inline textarea → `truncateFromUserBubble` (maps by counting
+  user turns from the END; aborts cleanly if the turn predates the retained `MAX_CHAT` window). Both
+  `onSend` and edit-resend funnel through one `sendTurn({text, images, pastes})` → `runAnalysis`;
+  pasted blocks are recovered from `fullPasteByMsg` so editing a paste message keeps its content.
+- **Scroll arrows** — a SINGLE centered control (`#scrollNav`, `position:fixed` at the panel's middle;
+  `.scroll-nav-btn` 42px, springy one-shot entrance; the icon holds still). `updateScrollButtons`: appears only
+  after **sustained scrolling** in a direction (`SCROLL_SHOW_DELAY` ~800ms) — down-scroll → down arrow
+  (→ bottom), up-scroll → up arrow (→ top) — and **auto-hides** ~`SCROLL_IDLE_HIDE` (2.5s) after
+  scrolling stops, at the edge, or on a dialog open (`hideScrollNav`). Hover pauses the auto-hide.
+  Tunables: the two delays.
+- **Custom tooltips** — interactive icons set `data-tooltip` (not native `title`); `setupTooltips()`
+  builds one shared `position:fixed` `.tooltip`, edge-clamped, ~350ms delay, also on `:focus-visible`.
+  **Buttons inside `<dialog>`s keep native `title`** (the fixed tooltip can't render above the top layer).
+- **Dialogs** — shared `openDialog`/`closeDialog`: `modal-in` + backdrop fade in, `modal-out` exit
+  (Esc intercepted via `cancel`; reduced-motion closes instantly). `MODAL_OUT_MS` 200 ↔ `--t-base`.
+  **Stack-aware un-dim**: `closeDialog` + every `close` listener reconcile via `anyDialogShowing()`
+  (`dialog[open]` minus `.closing`) — a dialog closing above another keeps the shell dimmed for the
+  one still open; no per-feature re-dim workarounds.
+- **Settings `<dialog>`** — the QUICK essentials only, **deliberately compact** (a `#settings`-scoped
+  CSS block tightens paddings/margins; the side-dock how-to hint appears only AFTER toggling the
+  switch): **Appearance** / **API keys** `.modal-section` headers, four key fields (show/hide eye)
+  with inline validation beneath each, Google sign-in, and an **"All settings"** `.support-btn` row →
+  closes the dialog and opens the **All-Settings view** (SETTINGS-SPLIT).
+- **All-Settings view** (`section.settings-view`) — full settings INSIDE the panel, swapping in for
+  the chat exactly like the snippets view (thread + composer hidden; **× at the top right** AND the
+  brand logo exit back to the chat — content/scroll untouched since the thread is only
+  hidden-toggled; mutually exclusive with snippets). Carries everything: Appearance, API keys (the `full_`-prefixed
+  field copies validate/save through the same paths — `saveKeys()` mirrors values into the dialog's
+  fields via `reflectKeyValue` so the two forms can never disagree; `updateThemeUI`/`togglePanelSide`/
+  `setGoogleUI` write both control sets), the **support form** (`SEND_SUPPORT`; every outcome —
+  success included — renders in a tinted inline **status banner** with an icon (`setSupportStatus`,
+  never the toast); failures keep the text; editing a field clears a stale error; the send button
+  ticks the 30s client cooldown down in its own label, mirroring the worker caps; the textarea
+  auto-grows via `field-sizing: content` (which sets the **`minimum_chrome_version` floor of 123** —
+  the manifest bump that keeps this feature, `scrollbar-width`, and `color-mix` honest) with the char
+  counter inside its corner; **topic chips**
+  Bug/Idea/Question — single-select toggle, sent as a `[Bug] ` message prefix; the form **drafts to
+  `storage.session`** (debounced, flushed on hide, cleared on send) and **remembers the reply email**
+  in `storage.local`; a **"Connect Gmail"** control (`.gmail-connect-row`) surfaces Google's `gmail.send`
+  consent ON DEMAND via `GRANT_GMAIL` so the permission is granted deliberately, not implicitly on first
+  send — hidden when a Web3Forms relay key is set; `GMAIL_STATUS` reflects the connected state on
+  view-open and after a successful send), and
+  **About** (version line, a **"Replay the feature tour"** button (`.replay-tour` animated pill, not a
+  bare link), the full what's-new list).
+- **Open-panel shortcut rows** (settings dialog + All-Settings) — `refreshShortcutUI()` renders the
+  LIVE binding from `chrome.commands.getAll()` as **keycap chips** (`.kbd-combo kbd`; "Not set" when
+  unbound) beside a `.btn-quiet` "Change" pill (a reusable small secondary button) that routes to
+  `chrome://extensions/shortcuts` — the only place Chrome lets a hotkey be rebound. Refreshed at
+  boot + on each settings open.
+- **Changelog ("What's new") — a feature TOUR pop-up** — `#changelogModal`: one highlight per slide
+  from the `CHANGELOG` constant (`changelog.js`), version pill, **Back (left, icon, disabled on
+  slide 1) | clickable progress dots (jump to a feature) | Next (right, primary)**; the last slide's
+  Next carries the entry CTA; × / Esc / backdrop exit. ANIM: the icon chip's ENTRANCE **varies per
+  slide** — `renderTourSlide` cycles `.tour-v0..v3` (3D flip / pendulum swing / zoom-spin / drop) so
+  consecutive slides never repeat — then the glyph **idly floats** (`tour-glyph-float`) and a one-shot
+  **sheen** sweeps the chip; title/body arc in staggered FROM THE TRAVEL DIRECTION (`.slide-in` vs
+  `.slide-in-back`). **Ambient sparkles** (`.tour-ambient`/`.tour-spark`) drift through the modal.
+  transform/opacity only; the idle/ambient loops are explicitly stopped under reduced motion (one-shot
+  entrances collapse via the global zeroer). The **"Replay the feature tour"** button (`.replay-tour`
+  pill) in All-Settings About reopens it anytime. **Auto-opens once per release**: `maybeShowWhatsNew()` at boot compares
+  the manifest version to `chrome.storage.local["changelog_seen"]` (records on first sight — Esc/×
+  count as seen), never over onboarding (no-keys runs record silently). The CTA waits for the LAST
+  dialog's real `close` event (top layer released, focus no longer inert-swallowed), runs
+  **`goToChat()` first** (the tour can open from the All-Settings view, where the composer is
+  hidden — the CTA must land the user in the chat), then focuses the composer and inserts "/" + a
+  real `input` event **only when the composer is empty** (drafts are never clobbered). Slides render `createElement`/`textContent`-only; slide area reserves
+  `min-height` so Back/Next never move.
+- **Voice** — continuous `SpeechRecognition` dictation + whole-utterance commands; per-message
+  read-aloud via `speechSynthesis`. (See the held-stream mic caveat.)
+- **Draft recovery** — the composer mirrors into `chrome.storage.session["activePromptDraft"]`,
+  debounced ~300ms, flushed on hide, cancelled on send, restored on boot.
+
+---
+
+## Performance & safety
+
+- **Connection warming** (`WARM` → `warmProvider`) — on composer focus / a new selection the panel
+  asks the worker to open the selected provider's TLS socket (no-auth GET to its `/models`; a 4xx
+  still pools the keep-alive socket). The real request reuses it → ~100–300ms off first-token.
+  Debounced both sides (~20–25s).
+- Animations use only `transform` / `opacity`; `prefers-reduced-motion` zeroes durations.
+- All model output is built with `createElement` + `textContent` (never `innerHTML`) → XSS-safe; the
+  only `innerHTML` uses are static, trusted inline SVG icons. Markdown links pass `safeUrl()`
+  (`https`/`mailto` only) + `rel="noopener noreferrer"`. The strict `connect-src` CSP is the exfil
+  backstop (`img-src 'self' data:` also blocks remote-image beacons, `frame-src 'none'` injected
+  frames); `script-src 'self'` blocks injected inline handlers.
+- `content.js` registers listeners under one `AbortController` and is bfcache-safe; `safeSend` guards
+  "Extension context invalidated". Per-keystroke storage writes are debounced.
+
+---
+
+## Conventions
+
+- Message types are SCREAMING_SNAKE; the streaming port is **`AI_STREAM`**.
+- **Key storage:** `GET_KEYS` → `{ ok, keys:{key_*} }` (decrypted) · `SET_KEYS {keys:{key_*}}` (worker
+  encrypts; empty value clears a slot). `VALIDATE_KEY {provider,key}` → `{ ok, code, message }`. Keys
+  are AES-GCM envelopes — **never `storage.local.set` a key directly**; the panel never reads ciphertext.
+- **Image gen:** `GENERATE_IMAGE {prompt, provider}` → `{ ok, image:{mediaType,data}, provider, model, fellBack }` | `{ ok:false, error }`.
+- **Snippets:** `GET_SNIPPETS` / `DELETE_SNIPPET` / `CLEAR_SNIPPETS` / `EXPLAIN_SNIPPET` / `SMART_COPY`
+  + the `SNIPPETS_UPDATE` broadcast; `CONTEXT_CAPTURED` carries `fromFab`.
+- **Snip:** `START_SNIP` · `SNIP_CAPTURE`/`SNIP_CANCEL`/`SNIP_ABORT` · `SNIP_RESULT`/`SNIP_ERROR`. **Warm:** `WARM {provider}`.
+- **Support:** `SEND_SUPPORT {message, email?}` → `{ok}` | `{ok:false, error}`. **Two transports,
+  both silent + in-extension (no tabs, no mail client):** (1) with a `SUPPORT_FORM_KEY`
+  (background.js) → Web3Forms relay (public send-only token; 15s timeout); (2) while the key is
+  empty → **the user's own Gmail via the Gmail API** (`sendSupportViaGmail`, scoped to the **`gmail.send`**
+  scope specifically — `getGoogleToken(interactive, [GMAIL_SEND_SCOPE])` so the consent reads "send email
+  on your behalf": silent token → interactive consent → `users/me/messages/send` with a base64url
+  RFC-2822 message to `SUPPORT_TO_EMAIL`; one re-mint+retry when the cached token is stale (401) OR lacks
+  the scope (403 insufficient-scope); 403 "API not enabled" maps to a typed developer-facing
+  `NOT_CONFIGURED`). **`GRANT_GMAIL`** → `grantGmailPermission()` surfaces that consent ON DEMAND (the
+  **"Connect Gmail"** settings control); **`GMAIL_STATUS`** → `{ok, transport:"gmail"|"relay"|"none",
+  granted}` reports the connection (a `gmail_granted` storage.local flag, set on grant or a successful
+  send). **SEC:** the reply-to is user input → `safeReplyToHeader`
+  allows it into the MIME `Reply-To:` only as a strict single address (CR/LF = mail-header
+  injection); otherwise it rides in the body only. **Trade-off:** the recipient address ships in
+  code (inherent to direct-to-inbox). **GCP requirements** (same project as `oauth2.client_id`):
+  Gmail API enabled + `gmail.send` scope (manifest `oauth2.scopes`; host `gmail.googleapis.com` in
+  `connect-src`). **Anti-spam (both transports):** 30s min gap + 5/hour cap on *successful* sends in
+  `storage.session["support_rl"]` → typed `RATE_LIMIT` carrying **`retryAfterMs`** (the exact
+  remaining wait — seconds for the min-gap, up to an hour for the hourly cap); the panel mirrors that
+  wait on the send button (not a fixed 30s guess).
+- **Usage:** `GET_USAGE` → `{ ok, stats:{ [provider]:{ [YYYY-MM-DD(UTC)]:{in,out} } } }`; `STREAM_END`
+  carries `usage:{in,out}` for the answered response. No new `connect-src` host (usage is read locally).
+- `chrome.storage.local` keys: `chat_log`, `snippets`, `pinned_snippets`, `changelog_seen`, the four `key_*` (encrypted),
+  `gemini_oauth*`, `gmail_granted` (Gmail support-permission flag), `mic_permission`, `support_email` (last reply email, prefilled),
+  `usage_stats` (per-provider per-UTC-day token ledger, pruned ~400 days). `chrome.storage.session` keys:
+  `activePromptDraft`, `chat_scroll`, `pendingOmniboxPrompt`, `latestContext`, `snip_tab`, `support_rl`,
+  `supportDraft` (unsent support form: text/email/topic). `chrome.storage.sync`: UI prefs + `ui_theme`.
+- Modes `github-pr | github-code | logs | ticket | generic` — synced between `content.js` (`detectMode`)
+  and `background.js` (`detectModeFromUrl`).
+- Providers `anthropic | openai | gemini | deepseek` — the model dropdown encodes `provider:model`;
+  `auto` triages. Tone values `detailed | minimal | tutor | uiux | security` (panel `TONES` / worker
+  `TONE_PROMPTS` must align). Dropdown options are `[value, menuLabel, triggerLabel?]`.
+- New buttons reuse `toolButton()` (→ `.tool-btn`). **Motion**: durations/curves come from the `--t-*` /
+  `--ease-*` tokens. Transient notices → `showToast(msg, ms?)` (`#toast`, `pointer-events:none`);
+  `showHint` is only for persistent states (offline/capture/voice/mic).
+
+---
+
+## Testing & load
+
+- `node test/parser-sync.js` — asserts the two `parseBlocks`/`parseFenceFile` copies agree. Run after
+  touching either.
+- `node --check sidepanel.js background.js content.js snip.js parser.worker.js changelog.js` — syntax gate (no build).
+- **Visual QA via headless Chrome:** render `sidepanel.html` + `sidepanel.js` with the `chrome.*` APIs
+  stubbed (Chrome can't screenshot a real side panel). `google-chrome --headless=new --screenshot=… --virtual-time-budget=…`.
+- **Load:** `chrome://extensions` → Developer mode → Load unpacked → this folder → gear → paste a key
+  (validates inline) → Save → highlight text on a page → ✦ → pick model/task → Enter.
+
+---
+
+## Known caveats
+
+- **Keys are encrypted at rest** (transparent, non-extractable IndexedDB key) — stops casual
+  disk/profile theft, not a determined forensic attacker (passphrase tier deferred). Never publish with shared keys.
+- **The FAB appears on every site** when you highlight ≥2 chars. Gate it (hotkey / narrow `matches`) if too eager.
+- **Mic permission** — the panel holds the `getUserMedia` stream open for the dictation session (releasing it lets the grant lapse on the default "Ask" setting).
+- **Side-panel placement is Chrome's** — no API docks it left/right; the Settings toggle persists the preference + surfaces the one-time browser step.
+- **Companion-preview fullscreen depends on the surface** — the preview's fullscreen toggle uses the standard Fullscreen API on the overlay; if the side-panel surface blocks it (`document.fullscreenEnabled` is false), the button is hidden rather than shown dead.
+- **Non-Anthropic / image model IDs may drift** — plain strings in `sidepanel.js` `MODELS` / `IMAGE_GEN`; **Imagen needs a paid Gemini tier**.
+- **Pasted/snip/generated images live in chat history** (base64); a quota failure degrades to a text-only persisted copy.
+- Site scrapers depend on DOM structure (try/catch so a failure never blocks capture); syntax highlighting is intentionally lightweight. **`highlightCode`'s string-literal regex MUST keep `\\` excluded from each negated class (`[^"\\]` / `` [^`\\] `` / `[^'\\]`) — that's a ReDoS guard, not redundancy: without it, `\\.` and `[^"]` both match a backslash, so an unterminated string with a run of backslashes in (untrusted) model output backtracks catastrophically and freezes the main thread. Don't "simplify" it back to `[^"]`.**
+- **Gemini-over-OAuth stale-token recovery:** an AUTH (401) failure on a Gemini request calls `clearStaleGoogleToken(authToken, err)` (both the streaming `ANALYZE` catch and `runOneShot`), which drops Chrome's cached token via `removeCachedAuthToken` so the next attempt re-mints a fresh one — otherwise `getGoogleToken(false)` keeps returning the same dead token and Retry 401-loops forever. No-op for API-key auth / non-AUTH errors.
+- Editing an `/image` or natural-language image-request bubble resends it as **text** (edit-resend
+  funnels through `sendTurn`, which never re-routes to image gen) — minor; Regenerate covers the
+  common case.
+- The NL image detector is heuristic — phrasings it misses just go to chat (`/image` is the explicit
+  override); tune `NL_IMAGE_RE`/`NL_IMAGE_TAIL_RE` in `sidepanel.js` if it over- or under-triggers.
+- **Support sends via the user's Gmail** (keyless default) — silent and in-extension, but it has
+  TWO unavoidable dependencies: (1) the user must approve Google's one-time `gmail.send` consent
+  ("send email on your behalf") — surfaced ON DEMAND by the **"Connect Gmail"** control in
+  Settings → Support, or implicitly on first send; (2) the developer must enable the **Gmail API** on
+  the `oauth2.client_id`'s GCP project (same one-time console setup the Gemini sign-in needs —
+  until then sends return a typed "enable the Gmail API" message). Alternative that bypasses
+  Gmail/consent entirely: paste a free Web3Forms access key into `SUPPORT_FORM_KEY` (created at
+  web3forms.com by the inbox owner — the key is emailed to that inbox). `SUPPORT_TO_EMAIL` ships in
+  code whenever the Gmail path is active.
+
+---
+
+## Deferred / recommended next
+
+- **Passphrase-derived encryption** — upgrade the transparent at-rest encryption to passphrase →
+  PBKDF2 → AES-GCM (decrypted keys cached in `storage.session`; worker returns a `LOCKED` error →
+  panel unlock card). Costs one unlock per browser session. Or a proxy mode (keys off-device).
+- **Smart auto-failover** — in Auto mode, switch providers on `429`/`5xx` (key-gated, capped, only
+  before the first token) with an "answered with X" notice. Auto routing exists; cross-provider failover does not.
+- **Cost/token visibility** per response + session total; **multi-conversation** management
+  (named/saved/searchable chats — currently a single `chat_log`).
