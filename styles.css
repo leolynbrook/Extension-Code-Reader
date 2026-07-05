@@ -37,6 +37,22 @@
   --accent:        #D97757;  /* Anthropic coral */
   --accent-hover:  #C6633F;
   --accent-soft:   rgba(217, 119, 87, 0.14);
+  /* MODE CHIP: per-mode accent hues for the color-coded Mode pill. Blended with the theme
+     surface via color-mix, so this single set adapts across light / dark / mono. Inherited by
+     the dark + mono blocks (they don't override these). */
+  --mode-ask:       #22C55E;  /* green   — Ask */
+  --mode-multitask: #A855F7;  /* purple  — Multitask */
+  --mode-plan:      #EAB308;  /* yellow  — Plan */
+  --mode-optimize:  #EC4899;  /* pink    — Optimize */
+  --mode-debug:     #EF4444;  /* red     — Debug */
+  --mode-arch:      #3B82F6;  /* blue    — Architecture */
+  --mode-tests:     #14B8A6;  /* teal    — Unit Tests */
+  --mode-cicd:      #F97316;  /* orange  — CI/CD */
+  --mode-docs:      #64748B;  /* slate   — Docs */
+  /* Text/icon color that sits ON an accent (or success/danger) fill. White on the
+     coral themes; flips to the near-black --bg in mono, where the accent is near-white
+     (else button labels render white-on-white). Dark inherits this :root value. */
+  --on-accent:     #FFFFFF;
   --danger:        #BC4B3C;
   --dot:           rgba(20, 20, 19, 0.05);  /* empty-state dotted backdrop (light) */
 
@@ -59,11 +75,26 @@
      separates a dark dialog from a dark page). strong = mic prompt's heavier focus. */
   --backdrop:        rgba(20, 20, 19, 0.40);
   --backdrop-strong: rgba(20, 19, 18, 0.55);
+  /* GLASSMORPHISM (gear settings pop-up): a frosted-glass skin whose tint adapts
+     PER THEME — this is the light set. A bright translucent white frost over a
+     lightly-dimmed, blurred page; the edge/highlight are near-white so the glass
+     rim catches light. Consumed only by the #settings rules (see .modal block). */
+  --glass-bg:        rgba(255, 255, 255, 0.58);
+  --glass-border:    rgba(255, 255, 255, 0.70);
+  --glass-highlight: rgba(255, 255, 255, 0.85);
+  --glass-scrim:     rgba(20, 20, 19, 0.28);
   --success:         #2F9E44;  /* THEME: Smart-Copy "copied ✓" flash */
 
   --font-sans:  "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* AI RESPONSE BODY TYPEFACE — swap this ONE line to re-font the assistant's prose
+     (headings + bold + lists inherit it). Kept a system-safe stack so it renders offline
+     under the strict `font-src 'self'` CSP (a Google-Fonts CDN import would be BLOCKED).
+     To pin the exact webfont, drop an Inter *.woff2 in a fonts/ folder and add an
+     @font-face { font-family:"Inter"; src:url("fonts/Inter.woff2") format("woff2"); }
+     at the top of this file — the current CSP already permits self-hosted fonts. */
+  --font-prose: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-serif: "Lora", Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, "Times New Roman", serif;
-  --font-mono:  "Fira Code", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono:  "JetBrains Mono", "Fira Code", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* TYPE & RHYTHM: one reading-comfort vocabulary for the response surface. Line-heights
      are generous on purpose — in a narrow panel, air between lines reads as premium, not
@@ -161,8 +192,89 @@
   --shadow-pop:      0 6px 18px -4px rgba(0, 0, 0, 0.55);
   --backdrop:        rgba(0, 0, 0, 0.55);
   --backdrop-strong: rgba(0, 0, 0, 0.68);
+  /* GLASSMORPHISM (dark): a translucent charcoal frost. The fill stays dark enough
+     for --text to read on it, the rim/highlight are faint whites (glass edge on
+     near-black), and the scrim is eased below --backdrop so more of the blurred
+     page shows through the frost. */
+  --glass-bg:        rgba(40, 40, 37, 0.52);
+  --glass-border:    rgba(255, 255, 255, 0.14);
+  --glass-highlight: rgba(255, 255, 255, 0.10);
+  --glass-scrim:     rgba(0, 0, 0, 0.42);
   --success:         #3DA85A;  /* lifted a step for contrast on dark surfaces */
 }
+
+/* ---- Panel theme: MONO (Cursor-matched dark) -----------------------------
+   Modeled EXACTLY on Cursor's default dark theme — the token values below were
+   sampled straight from a Cursor screenshot (composer + mode menu), so this is a
+   faithful reproduction, not an approximation. It is monochromatic (neutral grays,
+   no color accent in the chrome) but NOT black-&-white: Cursor uses a soft charcoal
+   canvas with off-white text and a barely-there elevation between surfaces, letting
+   subtle borders + the #272727 hover carry structure. Everything reads from tokens,
+   so retuning the palette here reskins the whole panel. (The Google brand logo keeps
+   its colors by design; our own coral marks are grayscaled below.)
+   MEASURED: bg #181818 · surface #1f1f1f · hover/selected #272727 · text #dfdfdf. */
+:root[data-theme="mono"] {
+  color-scheme: dark;
+
+  --bg:            #181818;  /* Cursor panel canvas (measured — the largest flat area) */
+  --text:          #E4E4E4;  /* soft off-white (measured ~#dfdfdf); Cursor never uses pure white */
+  --text-muted:    #8A8A8A;  /* secondary labels (Cursor's muted gray) */
+  --text-faint:    #6A6A6A;  /* placeholder / disabled */
+
+  --border:        #2F2F2F;  /* subtle hairline — sits between bg #181818 and surface #1f1f1f */
+  --divider:       #242424;  /* even softer inner divider */
+
+  --surface:       #1F1F1F;  /* composer box · dropdown menu · cards (measured elevated surface) */
+  --surface-2:     #1A1A1A;  /* recessed / disabled send button */
+  --surface-hover: #272727;  /* hover + selected row (measured EXACTLY off the Cursor menu) */
+
+  --code-bg:       #1A1A1A;
+  --code-border:   #2B2B2B;
+
+  /* ACCENT → soft light-gray (NOT pure white): active send, checked toggles, focus rings,
+     and selected text brighten toward off-white the way Cursor lifts an active control,
+     without introducing a hue. Kept below #fff so nothing reads as harsh on the charcoal. */
+  --accent:        #E6E6E6;
+  --accent-hover:  #F2F2F2;
+  --accent-soft:   rgba(255, 255, 255, 0.07);  /* the subtle selected/hover wash ≈ #272727 on the canvas */
+  --on-accent:     #181818;  /* dark canvas color as text/icon on the light accent fill */
+  --danger:        #D0D0D0;  /* kept monochrome; the icon shape carries the meaning */
+  --dot:           rgba(255, 255, 255, 0.045);
+
+  /* Syntax → a legible grayscale ramp (brightness + weight instead of hue), keeping the
+     code monochrome to match the theme's name. */
+  --tok-keyword:   #E4E4E4;
+  --tok-string:    #A6A6A6;
+  --tok-number:    #C8C8C8;
+  --tok-comment:   #767676;  /* readable on --code-bg #1A1A1A (~3.3:1) — #5E5E5E was too dim (2.7:1) */
+
+  --shadow:        0 1px 2px rgba(0,0,0,.5), 0 12px 32px rgba(0,0,0,.6);
+  --composer-lift: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 -8px 20px -12px rgba(0, 0, 0, 0.6);
+  --shadow-pop:      0 6px 18px -4px rgba(0, 0, 0, 0.6);
+  --backdrop:        rgba(0, 0, 0, 0.6);
+  --backdrop-strong: rgba(0, 0, 0, 0.72);
+  /* GLASSMORPHISM (mono): Cursor-matched charcoal frost — monochrome, no hue. Same
+     recipe as dark but tuned to the #181818 canvas: a touch more fill presence, a
+     hair softer rim/highlight to stay understated the way Cursor's chrome does. */
+  --glass-bg:        rgba(38, 38, 38, 0.55);
+  --glass-border:    rgba(255, 255, 255, 0.11);
+  --glass-highlight: rgba(255, 255, 255, 0.07);
+  --glass-scrim:     rgba(0, 0, 0, 0.48);
+  --success:         #E6E6E6;  /* "copied ✓" flash stays monochrome */
+}
+
+/* MONO: render our OWN coral brand mark (header logo + empty-state logo) as a crisp
+   BLACK-&-WHITE icon — a WHITE rounded tile with a BLACK star. A grayscale FILTER only
+   ever produced a mid-GREY tile (the coral's luminance sits near mid-gray), so instead
+   we recolor the SVG shapes directly: CSS `fill` overrides the SVG's presentation-attribute
+   fill, so no !important is needed. White tile (not black) because a black tile would
+   vanish into the #181818 canvas — the white tile is what makes it read as B&W.
+   (Third-party brand logos like the Google "G" keep their colors — different selectors.)
+   To FLIP to a black tile + white star, swap the two fills below. */
+:root[data-theme="mono"] .empty-logo svg rect,
+:root[data-theme="mono"] #brand svg rect { fill: #FFFFFF; }   /* tile → white */
+:root[data-theme="mono"] .empty-logo svg path,
+:root[data-theme="mono"] #brand svg path { fill: #000000; }   /* star → black */
 
 /* Shared spinner rotation — used by the retry banner, key-validation status and
    snippet spinners. (Named scs-spin historically; kept for the JS that relies on it.) */
@@ -423,9 +535,9 @@ body.theme-ready .code-pre {
    A prose-local line-height (a touch tighter than the serif's --lh-base) suits sans; sizes stay
    tokenized (prose scales gently when the panel is widened). Code keeps --font-mono (below). */
 .msg.assistant .content {
-  font-family: var(--font-sans);              /* crisp system sans (Inter → system-ui → …) */
-  font-size: var(--fs-prose);
-  line-height: 1.62;                          /* sans reads well a touch tighter than the serif 1.7 */
+  font-family: var(--font-prose);             /* AI response body typeface — swap the token above */
+  font-size: 15px;                            /* fixed readable size (replaces the responsive --fs-prose clamp) */
+  line-height: 1.5;                           /* clean, slightly denser reading rhythm */
   letter-spacing: -0.003em;
   font-feature-settings: "liga" 1, "calt" 1;  /* standard + contextual ligatures */
 }
@@ -515,7 +627,7 @@ body.theme-ready .code-pre {
 .edit-btn:active { transform: var(--press); } /* BTN */
 .edit-cancel { background: none; border: 1px solid var(--border); color: var(--text); }
 .edit-cancel:hover { background: var(--surface-hover); border-color: var(--text-faint); }
-.edit-save { background: var(--accent); border: 1px solid var(--accent); color: #FFFFFF; }
+.edit-save { background: var(--accent); border: 1px solid var(--accent); color: var(--on-accent); }
 .edit-save:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 
 /* Retry control simplified to an icon-only button injected into .msg-actions — it reuses the
@@ -526,9 +638,11 @@ body.theme-ready .code-pre {
 .md { display: flex; flex-direction: column; gap: 12px; }
 .md-p { margin: 0; }
 .md-h { margin: 8px 0 0; font-weight: 600; letter-spacing: -0.015em; line-height: var(--lh-tight); }
-.md-h1 { font-size: 19px; }
-.md-h2 { font-size: 17px; }
-.md-h3 { font-size: 15.5px; }
+/* Headings inherit --font-prose from the response container; weight 600 + tight tracking
+   (in .md-h) complements Inter. Sizes form a clean hierarchy against the 15px body. */
+.md-h1 { font-size: 18px; }
+.md-h2 { font-size: 16px; }
+.md-h3 { font-size: 15px; }
 .md-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
 .md-list li { margin: 0; }
 .md-list li::marker { color: var(--accent); }
@@ -544,6 +658,10 @@ body.theme-ready .code-pre {
   transition: border-color var(--t-fast) ease;
 }
 .md-link:hover { border-bottom-color: var(--accent); }
+/* MONO: --accent (#E6E6E6) ≈ body --text, and --accent-soft is invisible on the canvas, so a
+   link would look identical to prose at rest. Give it a clearly visible muted-gray underline
+   (hover still brightens it to --accent) — the underline, not a hue, marks it clickable. */
+:root[data-theme="mono"] .md-link { border-bottom-color: var(--text-muted); }
 
 .inline-code {
   font-family: var(--font-mono); font-size: 0.85em;
@@ -598,7 +716,7 @@ em { font-style: italic; }
 .code-pre {
   margin: 0; padding: 12px;
   overflow-x: auto;
-  font-family: var(--font-mono); font-size: 12.5px; line-height: var(--lh-code);
+  font-family: var(--font-mono); font-size: 13px; line-height: var(--lh-code); /* mono: JetBrains Mono → Fira Code → … */
   color: var(--text);
 }
 .code-pre code { font-family: inherit; white-space: pre; }
@@ -776,14 +894,25 @@ em { font-style: italic; }
 }
 .chip-full[hidden] { display: none; }
 
+/* COMPOSER REDESIGN (Cursor-style): the input row is now a rounded box laid out as a
+   column — the textarea on top, a control bar (.composer-bar) beneath it. */
 .input-row {
   position: relative; /* anchors the slash-command menu, which opens upward */
-  display: flex; align-items: flex-end; gap: 4px;
+  display: flex; flex-direction: column; gap: 2px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 5px 6px;
+  border-radius: 18px;
+  padding: 9px 11px 9px;
   transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease;
+}
+/* The bottom control bar — ONE row, never wraps (wrapping is what stranded the send
+   button mid-air between two pill rows). Pills SHRINK with ellipsis instead: every
+   flex item down the chain carries min-width:0 so the narrow panel squeezes labels,
+   not the layout. DOM order = visual order: config pills | mic | send. */
+.composer-bar {
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 5px;
+  min-width: 0;
+  padding-top: 2px;
 }
 
 /* Slash-command menu — floats above the input row (no layout shift, not clipped), reuses the
@@ -825,26 +954,47 @@ em { font-style: italic; }
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .prompt {
-  flex: 1;
+  width: 100%;
   resize: none; border: 0; outline: none; background: none;
   color: var(--text);
   font-family: var(--font-sans); font-size: 14px; line-height: 1.5;
-  max-height: 168px; padding: 7px 4px;
+  min-height: 26px; max-height: 168px; padding: 2px 4px 0;
 }
 /* ANIM: the placeholder cross-fades when it changes (context-aware swap). Color→transparent is
    the reliable ::placeholder transition in Chrome; JS swaps the text while it's invisible. */
 .prompt::placeholder { color: var(--text-faint); transition: color var(--t-base) ease; }
 .prompt.ph-fade::placeholder { color: transparent; }
 
-/* Mic + send live inside the input row */
-.mic, .send { flex: none; align-self: flex-end; width: 34px; height: 34px; border-radius: 10px; }
-.mic { color: var(--text-muted); }
+/* Mic + send live at the RIGHT end of the composer bar (after the config pills, in
+   DOM order): a compact ghost mic, then the circular up-arrow send (Cursor-style). */
+.composer-bar .mic {
+  flex: none;
+  width: 28px; height: 28px; border-radius: 8px;
+  color: var(--text-muted);
+}
+.composer-bar .mic svg { width: 16px; height: 16px; }
 .mic[hidden] { display: none; }
 .mic.recording { color: var(--accent); animation: mic-pulse 1.2s ease-in-out infinite; }
-.send { color: var(--accent); opacity: 1; }
-.send:disabled { color: var(--text-faint); opacity: 0.55; cursor: not-allowed; }
+
+.composer-bar .send {
+  flex: none;
+  width: 30px; height: 30px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--accent); color: var(--on-accent);
+  border: 1px solid transparent; opacity: 1;
+  transition: background var(--t-fast) ease, color var(--t-fast) ease,
+              border-color var(--t-fast) ease, transform var(--t-base) var(--ease-out);
+}
+.composer-bar .send svg { width: 16px; height: 16px; }
+.composer-bar .send:hover:not(:disabled) { background: var(--accent-hover); transform: translateY(-1px); }
+.composer-bar .send:active:not(:disabled) { transform: var(--press-icon); }
+.composer-bar .send:disabled {
+  background: var(--surface-2); color: var(--text-faint);
+  border-color: var(--border); opacity: 1; cursor: not-allowed;
+}
 .send .i-stop { display: none; }
-.send.is-streaming { color: var(--danger); }
+/* Streaming → a stop square in an outlined ghost circle. */
+.composer-bar .send.is-streaming { background: transparent; color: var(--danger); border-color: var(--border); }
 .send.is-streaming .i-send { display: none; }
 .send.is-streaming .i-stop { display: block; }
 
@@ -884,7 +1034,7 @@ em { font-style: italic; }
 .capture-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .capture-send {
   flex: none; border: 0; border-radius: 9px; cursor: pointer;
-  background: var(--accent); color: #fff;
+  background: var(--accent); color: var(--on-accent);
   font: inherit; font-weight: 600; font-size: 13px;
   padding: 8px 14px;
   transition: background var(--t-fast) ease, transform var(--t-fast) ease;
@@ -1016,7 +1166,7 @@ em { font-style: italic; }
   position: absolute; top: 5px; right: 5px;
   width: 18px; height: 18px; padding: 0;
   border: 0; border-radius: 50%; cursor: pointer;
-  background: var(--backdrop-strong); color: #fff;
+  background: var(--backdrop-strong); color: #fff; /* dark scrim in every theme → stays white */
   font-size: 13px; line-height: 1; display: grid; place-items: center;
   opacity: 0; transition: opacity var(--t-fast) ease, background var(--t-fast) ease, transform var(--t-fast) ease;
 }
@@ -1178,8 +1328,8 @@ em { font-style: italic; }
 }
 .smartcopy-btn:hover:not(:disabled) { color: var(--text); border-color: var(--text-faint); }
 .smartcopy-btn:disabled { cursor: not-allowed; }
-.smartcopy-btn.ok  { background: var(--success); color: #fff; border-color: transparent; } /* THEME: success flash now per-theme */
-.smartcopy-btn.err { background: var(--danger); color: #fff; border-color: transparent; }
+.smartcopy-btn.ok  { background: var(--success); color: var(--on-accent); border-color: transparent; } /* THEME: success flash now per-theme */
+.smartcopy-btn.err { background: var(--danger); color: var(--on-accent); border-color: transparent; }
 
 /* The explanation: a clean, readable sans block on a soft accent wash.
    (Was serif-italic, which read poorly for short UI copy — now the regular UI font.) */
@@ -1209,7 +1359,7 @@ em { font-style: italic; }
   position: absolute; top: 0; right: 0;
   min-width: 15px; height: 15px; padding: 0 3px;
   display: grid; place-items: center;
-  background: var(--accent); color: #fff;
+  background: var(--accent); color: var(--on-accent);
   font-size: 9px; font-weight: 700; line-height: 1;
   border-radius: 999px;
 }
@@ -1245,7 +1395,29 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
 /* COMPACT (gear dialog only): the quick-essentials popup runs noticeably long in
    a short panel — tighten its rhythm without touching the other modals or the
    full settings view. */
-#settings { padding: 16px 18px 18px; }
+#settings {
+  padding: 16px 18px 18px;
+  /* GLASSMORPHISM: the quick-settings pop-up is a HEAVY frosted-glass panel. The
+     fill is translucent (--glass-bg) and backdrop-filter frosts whatever is painted
+     behind it — the dimmed, blurred page — so content shows through as a soft frost.
+     Every value reads from a per-theme --glass-* token (light / dark / mono), with a
+     pre-glass fallback so a theme that forgot a token degrades to the old solid look.
+     Chrome-only extension → backdrop-filter needs no @supports guard. Scoped to
+     #settings alone: the tour / confirm / mic / onboarding dialogs stay solid. */
+  background: var(--glass-bg, var(--surface));
+  border-color: var(--glass-border, var(--border));
+  -webkit-backdrop-filter: blur(30px) saturate(170%);
+  backdrop-filter: blur(30px) saturate(170%);
+  box-shadow: inset 0 1px 0 var(--glass-highlight, transparent), var(--shadow);
+}
+/* Heavier blur behind the glass so "the background is still blurred" reads clearly
+   (the base .modal::backdrop is a subtle 2px). A slightly lighter per-theme scrim
+   (--glass-scrim) lets more of the frosted page peek through around the panel. */
+#settings::backdrop {
+  background: var(--glass-scrim, var(--backdrop));
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
 #settings .modal-head { margin-bottom: 8px; }
 #settings .modal-section { margin: 12px 0 8px; padding-bottom: 6px; }
 #settings .switch-row { margin: 2px 0 7px; }
@@ -1322,6 +1494,10 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
 .modal-head-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
 .modal-head-icon svg { width: 17px; height: 17px; display: block; }
 .support-intro { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-muted); }
+/* Topic chip → box heading swap: a quick fade-up when the picked chip retitles the
+   textarea label. transform/opacity only; the global reduced-motion rule zeroes it. */
+@keyframes label-swap { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+.field-label.label-swap { animation: label-swap var(--t-base) var(--ease-out); }
 /* Topic chips — optional single-select that pre-triages the message ([Bug] …). */
 .topic-chips { display: flex; gap: 6px; margin: 0 0 2px; }
 .topic-chip {
@@ -1337,8 +1513,8 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
 /* Selected = SOLID coral fill + white text — an 18%-tint with coral-on-faint-coral
    text was nearly invisible on the dark surface, so a picked chip read as "nothing
    happened". This is an unmistakable on-state. */
-.topic-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
-.topic-chip[aria-pressed="true"]:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+.topic-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.topic-chip[aria-pressed="true"]:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
 /* SUPPORT-POLISH: the report box grows with its content (field-sizing — Chrome
    123+; on the 116–122 floor it degrades to a fixed-height scrolling box, fine)
    instead of showing a resize grip, and the counter sits INSIDE its bottom-right
@@ -1590,10 +1766,31 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
 }
 .settings-view-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .settings-view-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
-.settings-view-sub { margin: 4px 0 6px; font-size: 12.5px; color: var(--text-muted); }
-.settings-view .modal-section { margin-top: 24px; }
-.view-actions { margin-top: 14px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
-.about-version { margin: 0 0 10px; }
+.settings-view-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--text-muted); }
+
+/* SETTINGS-GROUP: a labeled card contains each section (macOS/Linear-style), so the
+   view reads as discrete, scannable blocks instead of one flat scroll. The uppercase
+   label + muted glyph sit above the card; the card holds that section's controls. */
+.settings-group { margin-top: 22px; }
+.settings-group-head {
+  display: flex; align-items: center; gap: 7px;
+  margin: 0 0 9px 2px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase;
+  color: var(--text-faint);
+}
+.settings-group-icon { flex: none; width: 13px; height: 13px; display: block; }
+.settings-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 15px 16px;
+}
+/* Keep the card's inner padding even — drop the first/last control's own outer margin
+   (.field-label/.switch-row/.view-actions carry margins meant for a flat stack). */
+.settings-card > :first-child { margin-top: 0; }
+.settings-card > :last-child { margin-bottom: 0; }
+.view-actions { margin-top: 16px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.about-version { margin: 0 0 12px; }
 /* "Replay the feature tour" — a real pill button (was a bare underlined link):
    accent-soft at rest, fills to solid accent on hover; the sparkle turns + grows. */
 #replayTour { margin-bottom: 14px; }
@@ -1608,7 +1805,7 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
               box-shadow var(--t-base) var(--ease-out);
 }
 .replay-tour:hover {
-  color: #fff; background: var(--accent); border-color: var(--accent);
+  color: var(--on-accent); background: var(--accent); border-color: var(--accent);
   transform: translateY(-1px); box-shadow: var(--shadow-pop);
 }
 .replay-tour:active { transform: var(--press); } /* BTN */
@@ -1697,7 +1894,7 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
 .modal-actions { margin-top: 20px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .save-status { margin-right: auto; font-size: 12px; color: var(--accent); }
 .btn-primary {
-  background: var(--accent); color: #FFFFFF;
+  background: var(--accent); color: var(--on-accent);
   font: inherit; font-weight: 600;
   border: 0; border-radius: 9px; padding: 9px 18px; cursor: pointer;
   transition: background var(--t-fast) ease, transform var(--t-fast) ease;
@@ -1740,7 +1937,7 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
   transition: background var(--t-fast) ease, transform var(--t-fast) ease, border-color var(--t-fast) ease, color var(--t-fast) ease;
 }
 .mic-prompt-actions button:active { transform: var(--press); } /* BTN */
-.mic-allow-always { background: var(--accent); color: #FFFFFF; }        /* orange primary */
+.mic-allow-always { background: var(--accent); color: var(--on-accent); }        /* orange primary */
 .mic-allow-always:hover { background: var(--accent-hover); }
 .mic-allow-once { background: transparent; color: var(--text); border-color: var(--border); }
 .mic-allow-once:hover { background: var(--surface-hover); }
@@ -1797,29 +1994,94 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
 
 /* ---- Config row: custom model + task dropdowns --------------------- */
 
-.config { position: relative; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px 9px; }
-.dropdown { position: static; } /* menus anchor to .config so they never clip */
-.dropdown[data-name="model"] { flex: 1 1 100%; }
-.dropdown:not([data-name="model"]) { flex: 1 1 0; min-width: 0; }
-
-.dd-trigger {
-  display: flex; align-items: center; gap: 6px;
-  width: 100%;
-  font: inherit; font-size: 11.5px; color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 7px 9px;
-  cursor: pointer;
-  transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease, background var(--t-fast) ease;
+/* COMPOSER REDESIGN: the config lives INSIDE the composer bar as ONE non-wrapping row
+   of compact pills (DOM order task → stack → tone → model). The model pill is pushed
+   to the right end with margin-left:auto; when space runs out, pills shrink and
+   ellipsize (stack/tone give way first) rather than wrapping to a second line. */
+.config {
+  position: relative;
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 5px;
+  flex: 1 1 auto; min-width: 0; margin: 0;
 }
-.dropdown[data-name="model"] .dd-trigger { font-weight: 600; }
-.dd-trigger:hover { border-color: var(--text-faint); }
-.dropdown.open .dd-trigger { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.dropdown { position: static; flex: 0 1 auto; min-width: 34px; } /* menus anchor to .config so they never clip */
+/* Squeeze order: the secondary modifiers collapse before the mode or the model do. */
+.dropdown[data-name="stack"], .dropdown[data-name="tone"] { flex-shrink: 3; }
+.dropdown[data-name="model"] { margin-left: auto; } /* → the RIGHT end of the bar */
+
+/* Compact ghost PILL (Cursor "Agent ⌄" style) — a subtle bordered chip, not a filled box. */
+.dd-trigger {
+  display: flex; align-items: center; gap: 4px;
+  width: 100%; max-width: 100%; min-width: 0;
+  font: inherit; font-size: 11.5px; color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: border-color var(--t-fast) ease, box-shadow var(--t-fast) ease, background var(--t-fast) ease, color var(--t-fast) ease;
+}
+/* Model reads as the primary selector: full-strength text + weight, understated chrome. */
+.dropdown[data-name="model"] .dd-trigger { color: var(--text); font-weight: 600; }
+/* The MODE pill (task dropdown) leads the bar with its icon, like Cursor's "∞ Agent". */
+.dd-trigger-icon {
+  flex: none; display: grid; place-items: center;
+  color: var(--text-muted);
+}
+.dd-trigger-icon svg { width: 13px; height: 13px; display: block; }
+.dropdown.open .dd-trigger-icon, .dd-trigger:hover .dd-trigger-icon { color: inherit; }
+.dd-trigger:hover { border-color: var(--text-faint); color: var(--text); background: var(--surface-hover); }
+.dropdown.open .dd-trigger { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 3px var(--accent-soft); }
 .dd-value { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dd-chevron { flex: none; display: grid; place-items: center; color: var(--text-faint); transition: transform var(--t-base) ease; }
+/* Every pill (Mode · Stack · Tone · Model) carries a chevron affordance: a DOWN arrow at
+   rest that flips UP when its menu opens and back to DOWN when it closes — a smooth,
+   slightly-eased 180° rotation that also brightens the glyph so the open state reads. */
+.dd-chevron { flex: none; display: grid; place-items: center; color: var(--text-faint); transition: transform var(--t-base) var(--ease-out), color var(--t-fast) ease; }
 .dd-chevron svg { width: 13px; height: 13px; }
-.dropdown.open .dd-chevron { transform: rotate(180deg); }
+.dd-trigger:hover .dd-chevron { color: var(--text-muted); }
+.dropdown.open .dd-chevron { transform: rotate(180deg); color: var(--text); } /* ▲ open — flips up, brightens */
+
+/* ---- MODE CHIP: the Mode (task) pill is a color-coded, clearable chip ------ */
+/* --mode-color is set per selected value below; the trigger tints its bg/border/text/icon from
+   it (blended with the theme surface so it adapts to light/dark/mono). The × replaces the chevron. */
+.dropdown[data-name="task"] .dd-chevron { display: none; }        /* × takes the chevron's place */
+.dropdown[data-name="task"] .dd-trigger {
+  --mode-color: var(--accent); /* fallback; every task value maps a real color below */
+  background: color-mix(in srgb, var(--mode-color) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--mode-color) 48%, var(--border));
+  color: color-mix(in srgb, var(--mode-color) 78%, var(--text));
+  font-weight: 600;
+}
+.dropdown[data-name="task"] .dd-trigger:hover {
+  background: color-mix(in srgb, var(--mode-color) 26%, var(--surface));
+  border-color: color-mix(in srgb, var(--mode-color) 64%, var(--border));
+  color: color-mix(in srgb, var(--mode-color) 84%, var(--text));
+}
+.dropdown[data-name="task"].open .dd-trigger {
+  border-color: var(--mode-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mode-color) 22%, transparent);
+}
+.dropdown[data-name="task"] .dd-trigger-icon { color: var(--mode-color); }
+/* per-mode hue (values are the persisted task keys — keep in sync with TASKS/TASK_PROMPTS) */
+.dropdown[data-name="task"][data-value="explainer"] .dd-trigger          { --mode-color: var(--mode-ask); }
+.dropdown[data-name="task"][data-value="multitask"] .dd-trigger          { --mode-color: var(--mode-multitask); }
+.dropdown[data-name="task"][data-value="plan"] .dd-trigger               { --mode-color: var(--mode-plan); }
+.dropdown[data-name="task"][data-value="code-optimization"] .dd-trigger  { --mode-color: var(--mode-optimize); }
+.dropdown[data-name="task"][data-value="bug-finder"] .dd-trigger         { --mode-color: var(--mode-debug); }
+.dropdown[data-name="task"][data-value="architecture-review"] .dd-trigger{ --mode-color: var(--mode-arch); }
+.dropdown[data-name="task"][data-value="unit-tests"] .dd-trigger         { --mode-color: var(--mode-tests); }
+.dropdown[data-name="task"][data-value="cicd"] .dd-trigger               { --mode-color: var(--mode-cicd); }
+.dropdown[data-name="task"][data-value="docs"] .dd-trigger               { --mode-color: var(--mode-docs); }
+/* the × clear button (inherits --mode-color from the trigger) */
+.dd-clear {
+  flex: none; display: grid; place-items: center;
+  width: 15px; height: 15px; margin-left: 1px; border-radius: 50%;
+  color: color-mix(in srgb, var(--mode-color, var(--text-faint)) 62%, var(--text-faint));
+  cursor: pointer;
+  transition: color var(--t-fast) ease, background var(--t-fast) ease;
+}
+.dd-clear svg { width: 11px; height: 11px; display: block; }
+.dd-clear:hover { color: var(--mode-color, var(--text)); background: color-mix(in srgb, var(--mode-color, var(--text-faint)) 22%, transparent); }
+.dd-clear:active { transform: scale(0.88); }
 
 .dd-menu {
   position: absolute;
@@ -1849,6 +2111,10 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
   transition: background var(--t-fast) ease, color var(--t-fast) ease;
 }
 .dd-option-label { flex: 1; }
+/* Mode-menu glyphs (Cursor-style): muted at rest, accent when the row is selected. */
+.dd-option-icon { flex: none; display: grid; place-items: center; color: var(--text-muted); }
+.dd-option-icon svg { width: 15px; height: 15px; display: block; }
+.dd-option[aria-selected="true"] .dd-option-icon { color: var(--accent); }
 .dd-option:hover, .dd-option.active { background: var(--surface-hover); }
 .dd-option[aria-selected="true"] { color: var(--accent); font-weight: 600; }
 .dd-check { flex: none; display: grid; place-items: center; opacity: 0; color: var(--accent); }
@@ -1886,9 +2152,14 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
   position: absolute; top: 2px; left: 2px;
   width: 18px; height: 18px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3);
-  transition: transform var(--t-base) var(--ease-out);
+  transition: transform var(--t-base) var(--ease-out), background var(--t-base) ease;
 }
-.switch[aria-checked="true"] .knob { transform: translateX(18px); }
+/* Checked → the knob sits ON the accent-filled track, so it reads from --on-accent
+   (white on the coral/light themes → unchanged; BLACK in mono, where --accent is white —
+   otherwise the ON knob would be white-on-white and vanish). */
+.switch[aria-checked="true"] .knob { transform: translateX(18px); background: var(--on-accent); }
+/* MONO: the dark-mode toggle is locked while the monochrome skin owns the palette. */
+.switch:disabled, .switch.is-locked { opacity: 0.4; cursor: not-allowed; }
 
 /* ---- Error / configuration cards ----------------------------------- */
 
@@ -1916,7 +2187,7 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
 .error-action {
   align-self: flex-start;
   font-family: var(--font-sans); font-size: 12px; font-weight: 600;
-  color: #fff; background: var(--accent);
+  color: var(--on-accent); background: var(--accent);
   border: 0; border-radius: 8px; padding: 7px 14px; cursor: pointer;
   transition: background var(--t-fast) ease, transform var(--t-fast) ease;
 }
@@ -1959,16 +2230,27 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
 .snippets::-webkit-scrollbar-thumb:hover,
 .settings-view::-webkit-scrollbar-thumb:hover,
 .code-pre::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, 0.35); background-clip: padding-box; }
+/* Dark AND mono are both dark canvases → a LIGHT thumb (the base rgba(0,0,0,…) thumb
+   assumes a light surface and vanishes on #141413/#181818). Keep both themes in one
+   selector list so mono can't fall back to the invisible black thumb. */
 :root[data-theme="dark"] .thread::-webkit-scrollbar-thumb,
 :root[data-theme="dark"] .snippets::-webkit-scrollbar-thumb,
 :root[data-theme="dark"] .settings-view::-webkit-scrollbar-thumb,
-:root[data-theme="dark"] .code-pre::-webkit-scrollbar-thumb {
+:root[data-theme="dark"] .code-pre::-webkit-scrollbar-thumb,
+:root[data-theme="mono"] .thread::-webkit-scrollbar-thumb,
+:root[data-theme="mono"] .snippets::-webkit-scrollbar-thumb,
+:root[data-theme="mono"] .settings-view::-webkit-scrollbar-thumb,
+:root[data-theme="mono"] .code-pre::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.2); background-clip: padding-box;
 }
 :root[data-theme="dark"] .thread::-webkit-scrollbar-thumb:hover,
 :root[data-theme="dark"] .snippets::-webkit-scrollbar-thumb:hover,
 :root[data-theme="dark"] .settings-view::-webkit-scrollbar-thumb:hover,
-:root[data-theme="dark"] .code-pre::-webkit-scrollbar-thumb:hover {
+:root[data-theme="dark"] .code-pre::-webkit-scrollbar-thumb:hover,
+:root[data-theme="mono"] .thread::-webkit-scrollbar-thumb:hover,
+:root[data-theme="mono"] .snippets::-webkit-scrollbar-thumb:hover,
+:root[data-theme="mono"] .settings-view::-webkit-scrollbar-thumb:hover,
+:root[data-theme="mono"] .code-pre::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.35); background-clip: padding-box;
 }
 
@@ -1996,3 +2278,136 @@ dialog.modal.closing::backdrop { animation: backdrop-out var(--t-base) ease both
   * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   body.theme-ready { transition: none; }
 }
+
+/* =====================================================================
+   APP CONNECTIVITY — tool chips + approval card (assistant bubble) and the
+   Connections settings list. Fully token-based, so the mono skin inherits it.
+   ===================================================================== */
+
+.tool-area { display: flex; flex-direction: column; gap: 7px; margin: 2px 0 10px; }
+.tool-area[hidden] { display: none; }
+
+/* Activity chip: a compact pill that goes running → done / denied / failed. */
+.tool-chip {
+  display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
+  max-width: 100%;
+  padding: 5px 11px 5px 9px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-2); color: var(--text-muted);
+  font-size: 12px; line-height: 1.35;
+  animation: seg-in var(--t-base) ease both;
+}
+.tool-chip-icon { flex: none; display: grid; place-items: center; color: var(--text-muted); }
+.tool-chip-icon svg { width: 15px; height: 15px; display: block; }
+.tool-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-chip-spin {
+  flex: none; width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: scs-spin 0.7s linear infinite;
+}
+.tool-chip.done   { color: var(--text); border-color: color-mix(in srgb, var(--success) 45%, var(--border)); }
+.tool-chip.done .tool-chip-icon { color: var(--success); }
+.tool-chip.denied { color: var(--text-muted); }
+.tool-chip.failed { color: var(--text); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.tool-chip.failed .tool-chip-icon { color: var(--danger); }
+
+/* Approval card: exact args + Approve / Deny. Nothing side-effecting runs without it. */
+.tool-approve {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 13px;
+  border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  animation: confirm-in var(--t-base) var(--ease-out) both;
+}
+.tool-approve-head { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.tool-approve-body { display: flex; flex-direction: column; gap: 6px; }
+.tool-arg-row {
+  display: grid; grid-template-columns: 62px 1fr; gap: 8px;
+  font-size: 12px; line-height: 1.45;
+}
+.tool-arg-key { color: var(--text-faint); text-transform: uppercase; font-size: 10px; letter-spacing: 0.04em; padding-top: 2px; }
+.tool-arg-val { color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 132px; overflow: auto; }
+.tool-approve-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.tool-approve-actions .tool-deny { padding: 6px 14px; }
+.tool-approve-actions .tool-approve-ok { padding: 6px 16px; }
+
+/* Connections settings: the capability list under the "App actions" toggle. */
+.apps-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.apps-list[hidden] { display: none; }
+.apps-item { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--text); }
+.apps-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); }
+.apps-dot.side { background: var(--accent); }
+.apps-label { flex: 1; min-width: 0; }
+.apps-tag {
+  flex: none; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--text-muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 7px;
+}
+.apps-note { margin-top: 10px; }
+
+/* ---- WEB SEARCH ---------------------------------------------------------- */
+/* Search activity lives at the top of the "thinking" block (created lazily). */
+.search-activity {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 9px 12px 4px;
+}
+.search-row {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  font-size: 12px; line-height: 1.4; color: var(--text-muted);
+  animation: seg-in var(--t-base) ease both;
+}
+.search-row-icon { flex: none; display: grid; place-items: center; color: var(--text-muted); }
+.search-row-icon svg { width: 14px; height: 14px; display: block; }
+.search-row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-row-spin {
+  flex: none; width: 11px; height: 11px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: scs-spin 0.7s linear infinite;
+}
+.search-row.done { color: var(--text); }
+.search-row.done .search-row-icon { color: var(--success); }
+
+/* "Sources" list beneath an answer that used the web. Text-only links (no remote
+   favicons → CSP-safe); muted until hover. */
+.msg-sources {
+  margin: 14px 0 2px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
+}
+.msg-sources-title {
+  display: block;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--text-muted); margin-bottom: 7px;
+}
+.msg-sources-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.msg-sources-item { font-size: 12.5px; line-height: 1.45; color: var(--text-faint); }
+.msg-sources-link {
+  color: var(--text-muted); text-decoration: none;
+  overflow-wrap: anywhere; transition: color var(--t-fast) var(--ease-out);
+}
+.msg-sources-link:hover { color: var(--accent); text-decoration: underline; }
+
+/* ---- MULTITASK (multi-agent) --------------------------------------------- */
+/* Per-agent activity rows above the answer while the ensemble runs. */
+.agent-area { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 10px; }
+.agent-area:empty { display: none; }
+.agent-row {
+  display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
+  max-width: 100%;
+  padding: 5px 11px 5px 9px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface-2); color: var(--text-muted);
+  font-size: 12px; line-height: 1.35;
+  animation: seg-in var(--t-base) ease both;
+}
+.agent-row-icon { flex: none; display: grid; place-items: center; color: var(--text-muted); }
+.agent-row-icon svg { width: 14px; height: 14px; display: block; }
+.agent-row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-row-spin {
+  flex: none; width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: scs-spin 0.7s linear infinite;
+}
+.agent-row.done { color: var(--text); border-color: color-mix(in srgb, var(--success) 45%, var(--border)); }
+.agent-row.done .agent-row-icon { color: var(--success); }
+.agent-row.failed { color: var(--text-muted); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }

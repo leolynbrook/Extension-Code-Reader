@@ -9,7 +9,7 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7aBqt7OZQZh0KLcDCXL0RCa5e2Ah55BKpt7fugH72TG1RmTl3ujtlKVep/0yQELY2B3ZB4DCtTX2/cqZkFsjHWS/PjeI9vsNLzsV6q85gLPS7brtTRfqkbYGyeX9pNlr543Ds7smNNLkmT3LetHs0uhn1UO3rIBC9uNEKDxtdnzFWJdnqO6TC3kla92I5MjEZA5ZqEupUPI6zbTTqlnG5MZbf7SKMjmRgo3iwedkhJk5O0fyXj2jb8jJNCVccja5ZT39DujK+/I6AW6gAitpeowAusDV03KTzeOWPIIcewhLSSugADCzybDrxFI3wkANc+Nc5+FXPAd2FiuP/hQ8vwIDAQAB",
 
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-src 'none'; worker-src 'self'; form-action 'none'; connect-src 'self' https://api.anthropic.com https://api.openai.com https://generativelanguage.googleapis.com https://api.deepseek.com https://www.googleapis.com https://oauth2.googleapis.com https://gmail.googleapis.com https://api.web3forms.com"
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; frame-src 'none'; worker-src 'self'; form-action 'none'; connect-src 'self' https://api.anthropic.com https://api.openai.com https://generativelanguage.googleapis.com https://api.deepseek.com https://www.googleapis.com https://oauth2.googleapis.com https://gmail.googleapis.com https://tasks.googleapis.com https://api.web3forms.com"
   },
 
   "permissions": [
@@ -29,6 +29,8 @@
     "scopes": [
       "https://www.googleapis.com/auth/generative-language",
       "https://www.googleapis.com/auth/gmail.send",
+      "https://www.googleapis.com/auth/tasks",
+      "https://www.googleapis.com/auth/drive.file",
       "email",
       "profile"
     ]

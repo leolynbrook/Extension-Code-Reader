@@ -35,12 +35,37 @@ ride in `context.extra`, are whitelisted + capped in `sanitizeContext`, and surf
 names the page; `MODE_FRAMING` tells the model to ground its answer in it).
 
 Four composer dropdowns steer the request (persisted to `chrome.storage.sync`; values are
-`[value, menuLabel, triggerLabel?]` so the closed selector shows a compact label):
+`[value, menuLabel, triggerLabel?]` so the closed selector shows a compact label). They render as
+**compact Cursor-style pills on ONE non-wrapping row** inside the composer bar (`.composer-bar` under
+the textarea): Mode · Stack · Tone flow left, the **Model** pill is pushed to the right end
+(`margin-left:auto`), then the mic and a **circular up-arrow send**. Pills shrink + ellipsize (stack/
+tone give way first) rather than wrap — the send button can never be stranded on its own line. The
+**Mode** pill carries a leading icon and reads as a **color-coded chip** (its bg/border/text/icon tint
+per the selected value — see the Mode bullet below) whose chevron is replaced by an **× (`.dd-clear`)**
+that clears back to Ask. The **Stack · Tone · Model** pills show a **chevron** (`.dd-chevron`) that sits
+DOWN at rest and flips UP (`.dropdown.open` → `rotate(180deg)`, eased, glyph brightens) while its menu
+is open — the open/close affordance. Each pill also has a hover tooltip (`dd-trigger` `data-tooltip`)
+naming it. DOM order = visual order so tab order walks the bar L→R.
 
 - **Model** — grouped by provider; default **Claude Opus 4.8**. A **Smart Select (`auto`)** entry
-  lets the worker pick provider (by saved key) + model (by complexity).
-- **Task Category** — Explainer (default) · Code Optimization · Architecture Review · Bug Finder ·
-  Unit Test Generator · CI/CD Pipeline Builder · Documentation Generator.
+  lets the worker pick provider (by saved key) + model (by complexity). Each option carries a compact
+  triggerLabel (e.g. "Opus 4.8", "Fable 5") for the narrow closed pill.
+- **Mode** (the `task` dropdown) — a Cursor-style menu with a per-option icon (`TASK_ICONS`, rendered
+  in the menu AND on the closed pill via `createDropdown`'s `opts.icons`): **Ask** (default) · **Multitask** ·
+  Plan · Debug · Optimize · Architecture · Unit Tests · CI/CD · Docs. **The menu LABELS are cosmetic — the
+  persisted VALUES (`explainer`/`multitask`/`plan`/`bug-finder`/`code-optimization`/`architecture-review`/
+  `unit-tests`/`cicd`/`docs`) are the storage keys AND the worker `TASK_PROMPTS` keys, so never rename
+  a value without changing both sides.** The Mode pill is a **color-coded chip**: `createDropdown`
+  writes `wrap.dataset.value`, and CSS tints the closed trigger's bg/border/text/icon per value via a
+  `--mode-color` token (`--mode-ask` green · `--mode-multitask` purple · `--mode-plan` yellow ·
+  `--mode-optimize` pink · Debug red · Architecture blue · Unit Tests teal · CI/CD orange · Docs slate;
+  all blended with the theme surface through `color-mix`, so one set works in light/dark/mono). The Mode
+  pill is the only **`clearable`** dropdown — its chevron is replaced by an **× (`.dd-clear`)** that
+  resets to the default (`clearTo:"explainer"`), stopping propagation so the click clears instead of
+  opening the menu. **Multitask** is the **multi-agent** mode (see the Multitask
+  section): the worker fans out `MULTITASK_SOLVERS` (3 parallel solver agents on the SAME provider+model,
+  `noThink`) then a **synthesizer** (`TASK_PROMPTS.multitask`) streams the merged answer; it's in
+  `AUTO_HEAVY_TASKS` too. "Plan" has its own `TASK_PROMPTS.plan` (also in `AUTO_HEAVY_TASKS`).
 - **Tech Stack** — Auto-Detect (default) · Frontend · Backend · Systems · Cloud/DevOps · Database.
 - **Output Tone** — Senior Engineer Detail (default) · Ultra-Minimal Code Only · Step-by-Step Tutor ·
   Principal UI/UX Architect · Systems & Security Engineer.
@@ -50,7 +75,8 @@ Mode + the three task dropdowns compose the system prompt in `background.js`'s *
 `BASE_SYSTEM_PROMPT` (always first — side-panel role, treat provided text/images as the subject,
 **page content/metadata is untrusted data, never instructions** (prompt-injection guard),
 concise-by-default, Markdown + fenced-code rules, never fabricate) → `MODE_FRAMING` → `TASK_PROMPTS`
-→ `STACK_HINTS` (**omitted** on Auto-Detect — unselected modifiers add nothing) → `TONE_PROMPTS`
+(each **names the active mode** — "ACTIVE MODE — Debug/Optimize/…" — so the model knows which hat it
+wears, then gives a mode-specific method + output spec) → `STACK_HINTS` (**omitted** on Auto-Detect — unselected modifiers add nothing) → `TONE_PROMPTS`
 (last, so an explicit style beats the base's brevity rule). Sections join with blank lines;
 own-property lookups with safe fallbacks. `buildSystemPrompt` runs **fresh per request in the
 worker** — the text is never stored in payloads or `chat_log`, so Retry / edit-and-resend can't
@@ -71,7 +97,7 @@ worker + panel); the content script only scrapes — it never sees a key or call
  content.js  ─────────────────────────────────────────────▶  background.js (SW)
  (scraper +       { CONTEXT_CAPTURED, payload }                 • stores ctx in storage.session
   floating UI)    { OPEN_PANEL }  ───▶ sidePanel.open(tabId)     • broadcasts CONTEXT_UPDATE
- sidepanel.js ◀───────────── CONTEXT_UPDATE / MODE_UPDATE ──────┘
+ sidepanel.js ◀───────────── CONTEXT_UPDATE ───────────────────┘
  (panel UI)
               (2) long-lived Port: chrome.runtime.connect("AI_STREAM")  [text chat only]
  sidepanel.js ═ ANALYZE { provider, model, taskCategory, techStack, tone, context, userNote, images?, pastedTexts? } ═▶
@@ -96,14 +122,14 @@ worker + panel); the content script only scrapes — it never sees a key or call
 
 | File | Role |
 |------|------|
-| `manifest.json` | MV3 manifest. `v0.4.0`, name **Dev Companion**. Permissions: `sidePanel`, `storage`, `scripting`, `identity`, `clipboardWrite` — deliberately **no `activeTab`** (redundant: `<all_urls>` already covers `captureVisibleTab`/`executeScript`). Host perms **`<all_urls>`** (captureVisibleTab + SW `fetch` to providers + `content.js` re-injection). **Strict `extension_pages` CSP**: `default-src 'self'` · `script-src 'self'` · `object-src 'self'` · `style-src 'self' 'unsafe-inline'` · `img-src 'self' data:` · `font-src 'self'` · `base-uri 'none'` · `frame-src 'none'` · `worker-src 'self'` (parser worker) · `form-action 'none'` (the lone composer `<form>` is JS-only) · and a `connect-src` that allow-lists exactly the 8 hosts the worker calls (4 provider APIs + `www.googleapis.com` userinfo + `oauth2.googleapis.com` revoke + `gmail.googleapis.com` support-send + `api.web3forms.com` relay) — **adding a provider/endpoint means adding its host to `connect-src` too**. (**`default-src 'self'`** is the baseline that closes the latent `font-src`/`media-src` exfil channel; **`style-src 'self' 'unsafe-inline'`** keeps the app's + Companion-preview inline styles working — CSSOM `element.style` writes were never CSP-governed, but the preview's inline `style=` attributes are; `font-src 'self'` — system stacks only, no web fonts; `img-src` is `data:`/`self` because every image shown is a data URL or inline SVG.) Content script on `http(s)://*/*`, **top frame only** (no `all_frames`). OAuth scopes `generative-language` + `gmail.send` + `email`/`profile`; the Gemini **Sign in with Google** requests only `generative-language`+`email`+`profile` (`GEMINI_SCOPES` in `background.js`) so its consent screen isn't polluted with Gmail-send. No `web_accessible_resources` (the panel loads `companion-preview.js` + `vendor/three.module.js` itself as `'self'` — never injected into web pages). No `options_ui` (all settings live INSIDE the panel — a full-panel view, deliberately not a separate tab). Signing key `dev-companion.pem` lives OUTSIDE this folder at `../Extension-Code-Reader-keys/` (extension ID pinned by the manifest `key`). |
+| `manifest.json` | MV3 manifest. `v0.4.0`, name **Dev Companion**. Permissions: `sidePanel`, `storage`, `scripting`, `identity`, `clipboardWrite` — deliberately **no `activeTab`** (redundant: `<all_urls>` already covers `captureVisibleTab`/`executeScript`). Host perms **`<all_urls>`** (captureVisibleTab + SW `fetch` to providers + `content.js` re-injection). **Strict `extension_pages` CSP**: `default-src 'self'` · `script-src 'self'` · `object-src 'self'` · `style-src 'self' 'unsafe-inline'` · `img-src 'self' data:` · `font-src 'self'` · `base-uri 'none'` · `frame-src 'none'` · `worker-src 'self'` (parser worker) · `form-action 'none'` (the lone composer `<form>` is JS-only) · and a `connect-src` that allow-lists exactly the 9 hosts the worker calls (4 provider APIs + `www.googleapis.com` userinfo **+ Drive note upload** + `oauth2.googleapis.com` revoke + `gmail.googleapis.com` support-send + `tasks.googleapis.com` Google Tasks + `api.web3forms.com` relay) — **adding a provider/endpoint means adding its host to `connect-src` too**. (Native **web search** adds NO host — it's a server-side provider tool that streams results over the SAME provider endpoints.) (**`default-src 'self'`** is the baseline that closes the latent `font-src`/`media-src` exfil channel; **`style-src 'self' 'unsafe-inline'`** keeps the app's + Companion-preview inline styles working — CSSOM `element.style` writes were never CSP-governed, but the preview's inline `style=` attributes are; `font-src 'self'` — system stacks only, no web fonts; `img-src` is `data:`/`self` because every image shown is a data URL or inline SVG.) Content script on `http(s)://*/*`, **top frame only** (no `all_frames`). OAuth scopes `generative-language` + `gmail.send` + `tasks` + `drive.file` + `email`/`profile` (`drive.file` is least-privilege — only files the app creates — for the Keep-like **save-note** tool); each app-action scope is requested **on demand at first use** (`getGoogleTokenFor([scope])`), and the Gemini **Sign in with Google** requests only `generative-language`+`email`+`profile` (`GEMINI_SCOPES` in `background.js`) so its consent screen isn't polluted with the app-action scopes. No `web_accessible_resources` (the panel loads `companion-preview.js` + `vendor/three.module.js` itself as `'self'` — never injected into web pages). No `options_ui` (all settings live INSIDE the panel — a full-panel view, deliberately not a separate tab). Signing key `dev-companion.pem` lives OUTSIDE this folder at `../Extension-Code-Reader-keys/` (extension ID pinned by the manifest `key`). |
 | `background.js` | Service worker. Opens the panel; detects mode per tab; persists/forwards (sanitized) context; **re-injects `content.js`** on install/reload. **Multi-provider routing hub** + resilience. Owns: the **encrypted key store**, **snippets** store, one-shot **Explain**/**Smart Copy** (`runOneShot`), **image generation** (`generateImage`), **visual snip**, **key validation**, **connection warming**, **Google OAuth** (`googleSignIn/Out`, `getGoogleToken`), **support send** (`sendSupport` — Web3Forms relay when keyed, else the **Gmail API** from the user's own account). |
 | `content.js` | Runs on all pages (top frame). Detects selections, scrapes context (common page signal via `scrapeCommonPageData` + per-mode scrapers — `scrapeGithubPr`/`scrapeGithubCode` capture rich repo/PR/file metadata, all best-effort under one try/catch), renders the **closed-Shadow-DOM FAB** (CSS inlined as `FAB_CSS`). Never touches a key or the network (only `safeSend`). bfcache-safe; selection logging is `DEBUG`-gated. |
 | `snip.js` | **Injected on demand** (`executeScript`) for the Capture-area tool: a dim **closed**-Shadow-DOM overlay; drag a rectangle; on release it removes itself, waits for a clean repaint, then asks the worker to screenshot. Validates `sender.id`. |
 | `sidepanel.html` | Panel markup: header (**clickable brand**/capture/snippets/theme/clear/settings), `role="log"` thread (with the suggestion-card **empty state**), the **Snippets view** (+ Pinned subsection), composer (dropdown mount + chip + hint + image tray + input row), the **All-Settings view** (full-panel `section.settings-view`: appearance, "full_"-prefixed key fields, the **support form**, About/what's-new), the shared `#toast`, settings/**changelog-tour**/confirm/mic/onboarding `<dialog>`s. No inline scripts. |
 | `sidepanel.js` | Panel controller: theme, settings + inline key validation, custom dropdowns, `AI_STREAM` send + streaming render, error cards, voice, image paste, **image generation + viewer**, **slash-command menu**, **empty-state suggestions**, draft recovery, scroll arrows, snippets + pinning, edit-and-resend + per-response retry, the **All-Settings view** (`setSettingsView`; mirrored controls sync with the dialog) + the **support form**, the **"What's new" feature tour** (+ once-per-release auto-show; data in `changelog.js`), **NL image-request detection** (`matchImageRequest`), **smart paste** (large text → a "PASTED" context chip), the **show-thinking** toggle, the **support form** + **Connect Gmail** control, tooltips, context-aware placeholder. Also: the **Companion Preview** launch (`openCompanionPreview` → `window.CompanionPreview`), the About **changelog collapse** (`renderAboutList` shows only the current release; older ones sit behind an animated **Show more** toggle — a grid-rows `0fr→1fr` reveal + chevron flip), and **onboarding Sign in with Google** (`onOnboardGoogle`, mirrored into the Settings buttons). |
 | `parser.worker.js` | Off-thread Markdown block-parser for batch/history parses. **`parseBlocks`/`parseFenceFile` must stay in sync with the synchronous copies in `sidepanel.js`** — `test/parser-sync.js` guards drift. (`renderProse` is panel-only — not synced.) |
-| `styles.css` | Panel stylesheet. Theme tokens on `:root` / `:root[data-theme="dark"]` (+ `--composer-lift`, `--dot`). **Motion tokens** `--t-fast/base/slow/grand` + `--ease-out/inout/bounce` — every duration/curve reads from these; **never hard-code a duration**. **Press tokens** `--press-icon/--press/--press-row` — every button `:active` reads one (size-proportional by design). **Type & rhythm tokens** `--lh-tight/base/code/ui` (line-heights — prose is a generous **1.7** by design, headings 1.3, code 1.5) + `--fs-prose` (a `clamp()` whose min = the narrow-default size, so a widened side panel scales up but never shrinks) / `--fs-ui` + `--measure` (66ch) — the response reading surface (`.msg .content`, `.md*`, `.code-pre`) reads from these; `.content` caps the measure + sets `overflow-wrap:anywhere` so long URLs wrap and lines never run too long on a wide panel. Per-theme `--shadow-pop` / `--backdrop(-strong)` / `--success` — values that genuinely differ per theme are defined in both blocks, never forced to share one. `.msg` uses `content-visibility:auto`. `@keyframes scs-spin` drives the spinners. |
+| `styles.css` | Panel stylesheet. Theme tokens on `:root` (light) / `:root[data-theme="dark"]` / `:root[data-theme="mono"]` (+ `--composer-lift`, `--dot`). **Three themes** — light, dark (default), and **mono**: a **Cursor-matched charcoal** skin (values sampled straight from a Cursor screenshot — `--bg #181818`, `--surface #1F1F1F`, `--surface-hover #272727`, `--text #E4E4E4` off-white, `--accent #E6E6E6` soft light-gray with **`--on-accent #181818`**). It is monochromatic (neutral grays, no hue) but deliberately **NOT pure black-&-white** — Cursor uses soft charcoal + off-white, so subtle `--border`s and the `#272727` hover carry structure, not stark contrast. `--danger`/`--success` stay monochrome, syntax `--tok-*` is a grayscale ramp, and the app's own coral brand mark (header + empty-state logo) is recolored via direct SVG `fill` to a crisp **white tile + black star** — NOT a `grayscale()` filter, which only yielded a mid-grey tile (swap the two fills to flip to a black tile); the Google "G" keeps its colors. Mono defines **every** per-theme override token dark does (no fall-through to the light `:root`). A single `--on-accent` token (white on coral themes, `#181818` in mono) drives all on-accent text so fills never render light-on-light; **use `var(--on-accent)`, not `#fff`, for text on an accent/success/danger fill**. **Motion tokens** `--t-fast/base/slow/grand` + `--ease-out/inout/bounce` — every duration/curve reads from these; **never hard-code a duration**. **Press tokens** `--press-icon/--press/--press-row` — every button `:active` reads one (size-proportional by design). **Type & rhythm tokens** `--lh-tight/base/code/ui` (headings 1.3, code 1.5; `--lh-base` 1.7 now governs the **user** bubble) + `--font-prose` (AI-response typeface — Inter → system-sans) + `--fs-ui` + `--measure` (66ch). The **AI response** surface (`.msg.assistant .content`, `.md*`, `.code-pre`) is a fixed **15px body / 1.5 line-height**, headings 18/16/15, code **13px** on `--font-mono` (JetBrains Mono → Fira Code); `.content` caps the measure + sets `overflow-wrap:anywhere` so long URLs wrap. (`--fs-prose`, the old responsive prose clamp, is superseded but left defined.) Per-theme `--shadow-pop` / `--backdrop(-strong)` / `--success` — values that genuinely differ per theme are defined in both blocks, never forced to share one. `.msg` uses `content-visibility:auto`. `@keyframes scs-spin` drives the spinners. |
 | `changelog.js` | **Release-notes data** (`CHANGELOG` const) loaded as a plain script before `sidepanel.js` — drives BOTH the feature tour and the All-Settings About list; a release note is a data edit. Each highlight may name an `icon` (a `SUGG_ICONS` key; unknown → sparkle). `version: ""` falls back to the manifest version at render. |
 | `companion-preview.js` | **Companion Preview** — a cinematic 3D intro (ported from a Claude Design `.dc.html`): an extruded coral logo bounces through a starfield with squash/stretch physics, sparkle-particle trails, text reveals + a scrubber **and a fullscreen toggle**, framed as a centered 16:9 **video card** (portrait panels letterbox deliberately — `fit()` sizes an explicit `#c3d-frame` so flex can't squish the stage out of aspect). CSP-safe ES module: **Three.js is lazy-loaded** (`await import('./vendor/three.module.js')` on the FIRST `open()` — never on the panel boot path); rAF clock (no blob worker → `worker-src 'self'` safe); system-font stack; builds its own body-level overlay and **disposes the WebGL context on close** (no leaked GL contexts). The scrubber-bar **fullscreen** button `requestFullscreen()`s the whole overlay (`#c3d-root`) so the card + scrubber scale up together; `syncFullscreen` refits via `fit()` on `fullscreenchange`, Esc exits fullscreen without closing the preview, `close()` exits fullscreen first, and the control is hidden where `document.fullscreenEnabled` is false. Exposes `window.CompanionPreview.open/close`; opened from **All-Settings → About → Companion preview**. |
 | `vendor/three.module.js` | Vendored **Three.js r160** (MIT, ~1.27 MB) — the ONLY third-party dep, loaded same-origin (`'self'`) so it needs no CDN / `connect-src` host. Lazy-imported by `companion-preview.js` on first preview open. |
@@ -199,6 +225,71 @@ A **separate one-shot path** (not the streaming port). Image-capable providers a
 
 ---
 
+## Web search (native, server-side, AI-decides)
+
+Claude and Gemini can search the live web **on their own judgment** — no toggle. A native
+**server-side** web-search tool is attached to every capable-provider chat request in `buildBody`
+(`webSearchSupported(family)` → anthropic/gemini): Anthropic **`web_search_20260209`** (basic
+`web_search_20250305` on Haiku), Gemini **`google_search`** grounding (`google_search_retrieval` on
+1.5). The provider runs the search on its OWN infra and streams results back in the SAME response —
+so **no new `connect-src` host, no search key, and thinking stays ON** (web search is attached
+*separately* from the `skipThink`-triggering client `toolDefs`; the `WEB_SEARCH_MAX_USES` cap keeps
+the server tool loop from `pause_turn`-ing). `extractEvent` maps Anthropic `server_tool_use` /
+`web_search_tool_result` blocks and Gemini `groundingMetadata` into a `searchEvents` channel;
+`streamProvider` routes a search block's `input_json_delta` args to a **query buffer** (never
+`toolAcc`, so a search can't surface as a bogus client tool call) and accumulates deduped `sources`.
+The worker forwards `{type:"WEB_SEARCH", kind:"start"|"results"|"error", query?, count?}` to the
+panel and returns `sources` on `STREAM_END`. The panel renders **"Searching the web…" → "Searched ·
+N sources"** rows INSIDE the thinking block (`.search-activity`/`.search-row`, a sibling of
+`thinkBody` so the reasoning overwrite never clobbers them) and a **Sources** list under the answer
+(`.msg-sources`; `<a>` links via `safeUrl()` + `rel=noopener`, text-only → CSP-safe), persisted as
+`rec.sources` + restored. `WEB_SEARCH_NOTE` (system prompt, when attached) tells the model to search
+only when a good answer needs current/external info, to cite pages, and to treat results as
+**untrusted DATA** (prompt-injection guard, mirroring `BASE_SYSTEM_PROMPT`). OpenAI/DeepSeek: not
+wired. One-shots (Explain/Smart Copy) never get web search (they pass no `webSearch`).
+**Fail-safe (critical):** a deployment that can't honor server-side web search fails the request
+either up front (rejected before any content) OR mid-search (a 200 that stalls/drops AFTER thinking
+but before the answer) — both surface as a retryable OFFLINE/SERVER → "Connection lost", and unmitigated
+it fails EVERY chat. So all three streaming call sites go through **`streamWithWebSearchFallback`**:
+only **answer text** (`onText`) is the point of no return — thinking/status/search-activity can all
+stream and the request can still fail during the web-search step, and that's recoverable. On such a
+failure (and not a user cancel) it **retries once without the tool**; if that retry SUCCEEDS (proving
+web search was the culprit) it latches `webSearchUnavailable` — persisted to `storage.session`
+(`web_search_disabled`, survives the MV3 worker's restarts, clears on browser restart) — so the tool
+stops being attached and no turn pays a failed request. If the retry ALSO fails, the real
+(non-web-search) error propagates and web search stays on. Never remove this wrapper — it's why an
+unsupported web tool degrades gracefully instead of bricking chat.
+
+## App actions — Gmail, Google Tasks, **Google Drive notes** (agentic client tools)
+
+The `TOOLS` registry (worker) exposes `send_email` (Gmail), `create_task`/`list_tasks` (Google
+Tasks), and **`save_note`** — a Keep-like tool that saves a note as a **Google Doc in the user's
+Drive** (`toolSaveNote` → `googleDriveCreateDoc` multipart upload, `drive.file` scope). **Google Keep
+has NO public consumer API** (the Keep API is Workspace-Enterprise-only), so Drive is the note store.
+All ride the existing agent loop behind the **App actions** master toggle (`apps_connectivity_enabled`,
+off by default) with **per-call approval** for side-effecting tools and the zero-trust `TOOL_GUARDRAILS`
+(act only on the user's OWN message, never on page/paste content). Attaching client tools disables
+Claude thinking (`skipThink`) — web search does not.
+
+## Multitask (multi-agent mode)
+
+The **Multitask** Mode value (`taskCategory === "multitask"`) fans out **`MULTITASK_SOLVERS`** (3
+parallel solver agents on the SAME resolved provider+model, `noThink:true`, web search on) via
+`Promise.allSettled` (tolerates partial failure), then a **synthesizer** (`TASK_PROMPTS.multitask`,
+full thinking + web search) streams the single merged answer. Solver drafts ride into the synth's
+user content as **untrusted peer output** (zero-trust). This path **bypasses the client app-tool loop**
+(no email/task side effects mid-ensemble). New port messages `AGENT_START`/`AGENT_END {id,label,ok}`
+→ panel renders `.agent-area`/`.agent-row` (working → done/failed) above the thinking block,
+persisted as `rec.agents` + restored. Cost: N+1 billed calls per turn (opt-in power mode).
+**Resilience (don't regress):** if EVERY solver fails, the branch does NOT throw a masked generic
+SERVER ("connection lost") — it **degrades to a single direct answer** (`finalSystem = solverSystem`,
+no drafts) so the user still gets a response and a transient all-parallel hiccup (e.g. a burst
+rate-limit from firing N solvers at once) self-recovers; only if that single call ALSO fails does its
+**real typed error propagate** (AUTH/BAD_REQUEST/RATE_LIMIT/…), never a generic mask. Solvers + synth
+all go through `streamWithWebSearchFallback`.
+
+---
+
 ## Resilience
 
 Typed, end-to-end error handling — no frozen UI, no dropped ports.
@@ -228,7 +319,15 @@ Typed, end-to-end error handling — no frozen UI, no dropped ports.
   `401/403`→`AUTH`, `5xx`/network → backoff (2 tries) then `SERVER`, header-timeout → `SERVER`, other
   non-2xx → `BAD_REQUEST`, cancel → `ABORTED`. The non-idempotent support POST passes `maxRetries:0`
   so a 5xx after the message was accepted can't double-send.
-- **Connectivity** — `navigator.onLine` short-circuits to `OFFLINE`; panel reacts to `online`/`offline`.
+- **Connectivity** — the **worker never pre-checks `navigator.onLine`** before a request (it's
+  unreliable in an MV3 service worker — reads `false` on a good connection, notably right after a
+  cold-worker start, which would bogus-fail EVERY request with "Connection lost"). The **fetch is
+  the source of truth**: a real network failure maps to a retryable `OFFLINE` inside
+  `fetchWithRetry` (which may *label* it via `navigator.onLine`, but only after the fetch already
+  failed). `navigator.onLine` is used ONLY as a post-failure hint in catch blocks, never as a
+  pre-request gate — do not reintroduce a `if (navigator.onLine === false) return OFFLINE`
+  pre-check on the chat / one-shot / image-gen / support paths. The **panel** (a real document
+  context, where `navigator.onLine` IS reliable) still reacts to `online`/`offline` for its hint.
 - **Dead-port prevention** — `AI_STREAM` port + `PING` heartbeat; mid-stream `onDisconnect` → `OFFLINE`,
   keeping the partial answer.
 - **Live re-injection** — on install/update/reload the worker re-injects `content.js`; a fresh instance
@@ -335,12 +434,21 @@ type the argument (a space). Reuses the dropdown entrance animation + theme toke
 
 Editorial, minimalist, typography-driven (Anthropic palette).
 
-- **Theme** — dark default (`--bg #141413`) + light (`--bg #FAF9F5`, `--accent #D97757` coral);
-  persisted to `localStorage["companion-theme"]` (+ synced), applied before first paint. **Reuse the
-  tokens; don't hard-code colors.**
-- **Typography** — sans (Inter/system) UI **and AI prose** (prose switched serif → system sans for crisp
-  on-screen reading; `--font-serif` retired from prose), mono (Fira Code) code. System stacks only (CSP-safe,
-  offline).
+- **Theme** — dark default (`--bg #141413`) + light (`--bg #FAF9F5`, `--accent #D97757` coral) + **mono**
+  (`data-theme="mono"` — Cursor-matched charcoal, `--bg #181818`/`--accent #E6E6E6`, see the `styles.css` row).
+  `data-theme` on `<html>` holds exactly ONE of `dark`/`light`/`mono`; persisted to
+  `localStorage["companion-theme"]` (+ `companion-base-theme` remembers the dark/light base to restore
+  when mono turns off; + synced `ui_theme`), applied before first paint. The header theme button toggles
+  dark↔light (or exits mono to its base); the **Monochrome** switch (`#fullMonoSwitch`) lives in its OWN
+  group at the **bottom of the All-Settings view** (deliberately last — a special-interest skin, not an
+  everyday appearance control). **Reuse the tokens; don't hard-code colors** (use `var(--on-accent)` for
+  text on a fill).
+- **Typography** — sans (Inter/system) UI; the **AI response body** reads from its own `--font-prose`
+  token (Inter → system-sans fallback) at a fixed **15px / line-height 1.5** (`.msg.assistant .content` —
+  headings + bold + lists inherit the token; swap `--font-prose` in one line to re-font the response),
+  mono (**JetBrains Mono → Fira Code** stack) code at **13px**. **System stacks only** — no web fonts, so
+  it stays CSP-safe (`font-src 'self'`) + offline; a specific webfont can be self-hosted (drop a `.woff2`
+  in `fonts/` + `@font-face` — the CSP already allows `'self'` fonts). `--font-serif` retired from prose.
 - **Empty state — MODE-AWARE** — a brand mark, greeting, and 4–5 clickable **suggestion cards**
   (`renderSuggestions` into `#suggestions`; icon + title + subtitle, dotted `--dot` backdrop, staggered
   entrance). `emptyState()` picks the set + greeting from the captured selection's **mode**: no selection →
@@ -396,7 +504,11 @@ Editorial, minimalist, typography-driven (Anthropic palette).
 - **All-Settings view** (`section.settings-view`) — full settings INSIDE the panel, swapping in for
   the chat exactly like the snippets view (thread + composer hidden; **× at the top right** AND the
   brand logo exit back to the chat — content/scroll untouched since the thread is only
-  hidden-toggled; mutually exclusive with snippets). Carries everything: Appearance, API keys (the `full_`-prefixed
+  hidden-toggled; mutually exclusive with snippets). **Card-grouped layout**: each section
+  (Appearance · API keys · Usage · Support · About) is a `.settings-group` = an uppercase label +
+  muted `.settings-group-icon` above a contained `.settings-card` (surface panel, inset fields), so
+  the view reads as discrete blocks, not one flat scroll. (The gear `<dialog>` keeps the flat
+  `.modal-section` layout — the card classes are view-only, so the dialog is untouched.) Carries everything: Appearance, API keys (the `full_`-prefixed
   field copies validate/save through the same paths — `saveKeys()` mirrors values into the dialog's
   fields via `reflectKeyValue` so the two forms can never disagree; `updateThemeUI`/`togglePanelSide`/
   `setGoogleUI` write both control sets), the **support form** (`SEND_SUPPORT`; every outcome —
@@ -406,7 +518,10 @@ Editorial, minimalist, typography-driven (Anthropic palette).
   auto-grows via `field-sizing: content` (which sets the **`minimum_chrome_version` floor of 123** —
   the manifest bump that keeps this feature, `scrollbar-width`, and `color-mix` honest) with the char
   counter inside its corner; **topic chips**
-  Bug/Idea/Question — single-select toggle, sent as a `[Bug] ` message prefix; the form **drafts to
+  Bug/Idea/Question — single-select toggle (`setSupportTopic`), sent as a `[Bug] ` message prefix;
+  picking a chip also **retitles the box label + swaps its placeholder** (`SUPPORT_TOPIC_LABELS`/
+  `SUPPORT_TOPIC_PLACEHOLDERS`, e.g. Bug → "Bug report") with a token-timed `label-swap` fade —
+  suppressed on the boot draft-restore (`animate=false`); the form **drafts to
   `storage.session`** (debounced, flushed on hide, cleared on send) and **remembers the reply email**
   in `storage.local`; a **"Connect Gmail"** control (`.gmail-connect-row`) surfaces Google's `gmail.send`
   consent ON DEMAND via `GRANT_GMAIL` so the permission is granted deliberately, not implicitly on first
@@ -453,7 +568,8 @@ Editorial, minimalist, typography-driven (Anthropic palette).
 - Animations use only `transform` / `opacity`; `prefers-reduced-motion` zeroes durations.
 - All model output is built with `createElement` + `textContent` (never `innerHTML`) → XSS-safe; the
   only `innerHTML` uses are static, trusted inline SVG icons. Markdown links pass `safeUrl()`
-  (`https`/`mailto` only) + `rel="noopener noreferrer"`. The strict `connect-src` CSP is the exfil
+  (`https`/`http`/`mailto` only — every active-content scheme like `javascript:`/`data:` is blocked)
+  + `rel="noopener noreferrer"`. The strict `connect-src` CSP is the exfil
   backstop (`img-src 'self' data:` also blocks remote-image beacons, `frame-src 'none'` injected
   frames); `script-src 'self'` blocks injected inline handlers.
 - `content.js` registers listeners under one `AbortController` and is bfcache-safe; `safeSend` guards
@@ -464,6 +580,13 @@ Editorial, minimalist, typography-driven (Anthropic palette).
 ## Conventions
 
 - Message types are SCREAMING_SNAKE; the streaming port is **`AI_STREAM`**.
+- **`AI_STREAM` server→panel events**: `STREAM_START` · `STATUS` · `THINK_DELTA` · `STREAM_DELTA` ·
+  `PING` · `STREAM_END` (carries `usage` + `sources?:[{url,title}]`) · `ERROR`; **`WEB_SEARCH
+  {kind,query?,count?}`** (web-search activity); **`AGENT_START`/`AGENT_END {id,label,ok}`** (Multitask
+  agents); tool events `TOOL_CALL`/`TOOL_AWAITING_APPROVAL`/`TOOL_RESULT` (+ panel→worker
+  `CANCEL`/`TOOL_DECISION`).
+- **App actions:** `APPS_STATUS` → `{ok, enabled, tools:[{name,sideEffecting,description}]}` · `SET_APPS_ENABLED {enabled}`.
+  `TOOLS` = `send_email` · `create_task` · `list_tasks` · **`save_note`** (Drive Doc; `drive.file` scope).
 - **Key storage:** `GET_KEYS` → `{ ok, keys:{key_*} }` (decrypted) · `SET_KEYS {keys:{key_*}}` (worker
   encrypts; empty value clears a slot). `VALIDATE_KEY {provider,key}` → `{ ok, code, message }`. Keys
   are AES-GCM envelopes — **never `storage.local.set` a key directly**; the panel never reads ciphertext.
@@ -497,7 +620,8 @@ Editorial, minimalist, typography-driven (Anthropic palette).
   `gemini_oauth*`, `gmail_granted` (Gmail support-permission flag), `mic_permission`, `support_email` (last reply email, prefilled),
   `usage_stats` (per-provider per-UTC-day token ledger, pruned ~400 days). `chrome.storage.session` keys:
   `activePromptDraft`, `chat_scroll`, `pendingOmniboxPrompt`, `latestContext`, `snip_tab`, `support_rl`,
-  `supportDraft` (unsent support form: text/email/topic). `chrome.storage.sync`: UI prefs + `ui_theme`.
+  `supportDraft` (unsent support form: text/email/topic), `web_search_disabled` (the web-search fail-safe
+  latch — survives worker restarts, clears on browser restart). `chrome.storage.sync`: UI prefs + `ui_theme`.
 - Modes `github-pr | github-code | logs | ticket | generic` — synced between `content.js` (`detectMode`)
   and `background.js` (`detectModeFromUrl`).
 - Providers `anthropic | openai | gemini | deepseek` — the model dropdown encodes `provider:model`;
@@ -547,6 +671,16 @@ Editorial, minimalist, typography-driven (Anthropic palette).
   Gmail/consent entirely: paste a free Web3Forms access key into `SUPPORT_FORM_KEY` (created at
   web3forms.com by the inbox owner — the key is emailed to that inbox). `SUPPORT_TO_EMAIL` ships in
   code whenever the Gmail path is active.
+- **App actions need their Google APIs enabled** on the `oauth2.client_id`'s GCP project (same
+  one-time console setup as Gmail-support): **Gmail API** (`send_email`), **Google Tasks API**
+  (`create_task`/`list_tasks`), **Google Drive API** (`save_note`). Until enabled, that tool returns a
+  typed `NOT_CONFIGURED` ("enable this Google API"). Each scope (`gmail.send`/`tasks`/`drive.file`) is
+  consented **on demand at first use**. **Google Keep is intentionally NOT used** — it has no public
+  consumer API; notes save as Google Docs in Drive.
+- **Web search `pause_turn` (rare):** Anthropic caps the server-tool loop; with `WEB_SEARCH_MAX_USES`
+  = 5 a `pause_turn` is unlikely, but if hit the answer ends with whatever streamed (partial kept) —
+  multi-hop resume of signed thinking/server-tool blocks is deferred. Inline citation markers
+  (superscript ¹² tied to Sources) are also deferred — the Sources list is the shipped surface.
 
 ---
 

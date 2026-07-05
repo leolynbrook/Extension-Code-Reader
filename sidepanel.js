@@ -13,15 +13,18 @@
 
 // ---- Theme applied ASAP (before first paint) to avoid a flash --------------
 // Single source of truth: the data-theme attribute on <html> always holds exactly
-// ONE explicit value ("dark" or "light") — never absent, never both — so the two
-// palettes can't co-exist. Default is DARK when nothing is saved yet.
+// ONE explicit value ("dark", "light", or "mono") — never absent, never both — so the
+// palettes can't co-exist. Default is DARK when nothing is saved yet. "mono" is the
+// black-and-white skin; BASE_THEME_KEY remembers the dark/light base to revert to.
 const THEME_KEY = "companion-theme"; // localStorage — FOUC-free first paint
+const BASE_THEME_KEY = "companion-base-theme"; // localStorage — dark/light to restore when mono turns off
 const THEME_SYNC_KEY = "ui_theme"; // chrome.storage.sync — cross-device theme
+const THEMES = new Set(["dark", "light", "mono"]);
 (function () {
   let t = "dark"; // first-run default
   try {
     const saved = localStorage.getItem(THEME_KEY);
-    if (saved === "dark" || saved === "light") t = saved;
+    if (saved === "dark" || saved === "light" || saved === "mono") t = saved;
   } catch (_) {}
   document.documentElement.dataset.theme = t; // explicit, mutually-exclusive
 })();
@@ -71,6 +74,7 @@ const els = {
   settingsView: byId("settingsView"), // SETTINGS-VIEW: all settings, inside the panel (like snippets)
   closeSettingsView: byId("closeSettingsView"), // × → back to the chat (state/scroll untouched)
   fullThemeSwitch: byId("fullThemeSwitch"),
+  fullMonoSwitch: byId("fullMonoSwitch"), // MONO: black-and-white skin toggle (full settings only)
   fullSideSwitch: byId("fullSideSwitch"),
   fullChangeShortcut: byId("fullChangeShortcut"),
   fullGoogleSignIn: byId("fullGoogleSignIn"),
@@ -80,9 +84,13 @@ const els = {
   grantGmail: byId("grantGmail"),
   grantGmailLabel: byId("grantGmailLabel"),
   grantGmailStatus: byId("grantGmailStatus"),
+  appsSwitch: byId("appsSwitch"), // CONNECTIONS: master toggle for app actions (tool use)
+  appsList: byId("appsList"),
+  appsNote: byId("appsNote"),
   fullSaveSettings: byId("fullSaveSettings"),
   fullSaveStatus: byId("fullSaveStatus"),
   supportText: byId("supportText"), // support form (lives in the settings view)
+  supportTextLabel: byId("supportTextLabel"), // heading above the box — reflects the picked topic chip
   supportEmail: byId("supportEmail"),
   sendSupport: byId("sendSupport"),
   sendSupportLabel: byId("sendSupportLabel"), // label span — the icon + spinner live beside it
@@ -187,7 +195,7 @@ const MODELS = [
   // Selecting it persists like any model via the dropdown → chrome.storage.local.
   {
     label: "Smart",
-    options: [["auto:auto", "Auto — Smart Select"]]
+    options: [["auto:auto", "Auto — Smart Select", "Auto"]]
   },
   {
     label: "Anthropic",
@@ -196,10 +204,10 @@ const MODELS = [
       // as a deliberate opt-in; Opus 4.8 stays the default and Auto (Smart Select) never routes
       // to Fable (selectOptimalModel only picks Opus/Haiku). buildBody sends its API shape:
       // adaptive thinking + display:"summarized" + effort — same as Opus, minus the retired flag.
-      ["anthropic:claude-fable-5", "Claude Fable 5"],
-      ["anthropic:claude-opus-4-8", "Claude Opus 4.8"],
-      ["anthropic:claude-sonnet-4-6", "Claude Sonnet 4.6"],
-      ["anthropic:claude-haiku-4-5", "Claude Haiku 4.5"]
+      ["anthropic:claude-fable-5", "Claude Fable 5", "Fable 5"],
+      ["anthropic:claude-opus-4-8", "Claude Opus 4.8", "Opus 4.8"],
+      ["anthropic:claude-sonnet-4-6", "Claude Sonnet 4.6", "Sonnet 4.6"],
+      ["anthropic:claude-haiku-4-5", "Claude Haiku 4.5", "Haiku 4.5"]
     ]
   },
   {
@@ -221,30 +229,57 @@ const MODELS = [
       ["gemini:gemini-1.5-pro", "Gemini 1.5 Pro"]
     ]
   },
-  { label: "DeepSeek", options: [["deepseek:deepseek-chat", "DeepSeek Chat"], ["deepseek:deepseek-coder", "DeepSeek Coder"]] }
+  { label: "DeepSeek", options: [["deepseek:deepseek-chat", "DeepSeek Chat", "DeepSeek"], ["deepseek:deepseek-coder", "DeepSeek Coder", "DS Coder"]] }
 ];
 // Each option is [value, menuLabel, triggerLabel?]. The descriptive menuLabel shows in the
 // dropdown; the compact triggerLabel (when present) shows on the closed selector so the narrow
 // composer row reads cleanly instead of truncating ("Auto-Detect …", "Senior Engin…").
+// TASK CATEGORY → a Cursor-style MODE menu (Ask / Plan / Debug / …): short labels +
+// an icon per option (TASK_ICONS), rendered in the menu AND on the closed pill. The
+// VALUES are the persisted prefs + worker TASK_PROMPTS keys — never rename those.
 const TASKS = [
-  ["explainer", "Explainer"],
-  ["code-optimization", "Code Optimization", "Optimize"],
-  ["architecture-review", "Architecture Review", "Architecture"],
-  ["bug-finder", "Bug Finder"],
-  ["unit-tests", "Unit Test Generator", "Unit Tests"],
-  ["cicd", "CI/CD Pipeline Builder", "CI/CD"],
-  ["docs", "Documentation Generator", "Docs"]
+  ["explainer", "Ask"],
+  ["multitask", "Multitask"], // MULTITASK: fan out multiple agents on the task, then synthesize
+  ["plan", "Plan"],
+  ["bug-finder", "Debug"],
+  ["code-optimization", "Optimize"],
+  ["architecture-review", "Architecture", "Arch"],
+  ["unit-tests", "Unit Tests", "Tests"],
+  ["cicd", "CI/CD"],
+  ["docs", "Docs"]
 ];
+// Inline feather-style glyphs (static, trusted SVG — same innerHTML rule as the other icons).
+const TASK_ICONS = {
+  explainer:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-9 8.35 8.5 8.5 0 0 1-3.4-.7L3 21l1.85-5.55A8.38 8.38 0 0 1 4 11.5a8.5 8.5 0 0 1 8.5-8.5 8.38 8.38 0 0 1 8.5 8.5z"/></svg>',
+  plan:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11"/><path d="M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/></svg>',
+  // MULTITASK: a small "parallel agents" glyph (three connected nodes).
+  multitask:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M8.4 6h7.2M7.3 7.9l3.4 8.2M16.7 7.9l-3.4 8.2"/></svg>',
+  "bug-finder":
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="6" width="8" height="14" rx="4"/><path d="M19 7l-3 2M5 7l3 2M19 19l-3-2M5 19l3-2M12 20v-8M3 13h5M16 13h5M10 4l2 2 2-2"/></svg>',
+  "code-optimization":
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+  "architecture-review":
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+  "unit-tests":
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+  cicd:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>',
+  docs:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>'
+};
 const STACKS = [
-  ["auto", "Auto-Detect Stack", "Auto-Detect"],
+  ["auto", "Auto-Detect Stack", "Auto"],
   ["frontend", "Frontend (React/Vue/TS)", "Frontend"],
   ["backend", "Backend (Node/Python/Go/Java)", "Backend"],
   ["systems", "Systems (C++/Rust)", "Systems"],
-  ["devops", "Cloud/DevOps (Docker/AWS/K8s)", "Cloud/DevOps"],
+  ["devops", "Cloud/DevOps (Docker/AWS/K8s)", "DevOps"],
   ["database", "Database (SQL/NoSQL)", "Database"]
 ];
 const TONES = [
-  ["detailed", "Senior Engineer Detail", "Senior Detail"],
+  ["detailed", "Senior Engineer Detail", "Detailed"],
   ["minimal", "Ultra-Minimal Code Only", "Minimal"],
   ["tutor", "Step-by-Step Tutor", "Tutor"],
   ["uiux", "Principal UI/UX Architect", "UI/UX"],
@@ -253,8 +288,17 @@ const TONES = [
 
 const CHEVRON_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+// MODE CHIP: the × that clears a clearable pill (Mode) back to its default value.
+const CLEAR_X_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>';
 const CHECK_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+// WEB SEARCH: globe glyph for the "Searching the web…" activity rows (static, trusted SVG).
+const GLOBE_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+// MULTITASK: a single-agent glyph for the per-agent activity rows (static, trusted SVG).
+const AGENT_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M6 20a6 6 0 0 1 12 0"/></svg>';
 const BRAND_SVG =
   '<svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#D97757"/><path d="M14 3.7 Q14 14 24.3 14 Q14 14 14 24.3 Q14 14 3.7 14 Q14 14 14 3.7 Z" fill="#FAF9F5"/></svg>';
 // Show/hide-password icons (inline; no external files). currentColor → theme-matched.
@@ -335,11 +379,11 @@ async function init() {
   // (the legacy anthropicApiKey slot is folded into key_anthropic by the worker's GET_KEYS)
 
   buildDropdowns(prefs);
-  updateThemeUI(currentTheme());
+  updateThemeUI();
   // Theme: localStorage drives the FOUC-free first paint; reconcile (instantly,
   // pre-transition) with the synced value set on another device.
   const syncedTheme = synced[THEME_SYNC_KEY];
-  if ((syncedTheme === "dark" || syncedTheme === "light") && syncedTheme !== currentTheme()) {
+  if (THEMES.has(syncedTheme) && syncedTheme !== currentTheme()) {
     setTheme(syncedTheme);
   }
   initPanelSide(prefs[PANEL_SIDE_KEY] === "left" ? "left" : "right");
@@ -408,7 +452,9 @@ function wireEvents() {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goToChat(); }
   });
 
-  els.themeBtn.addEventListener("click", toggleTheme);
+  // Header theme button: in mono it exits back to the dark/light base (a meaningful action,
+  // not a dead control); otherwise it toggles dark/light as before.
+  els.themeBtn.addEventListener("click", () => (isMono() ? toggleMono() : toggleTheme()));
   els.themeSwitch.addEventListener("click", toggleTheme);
   els.sideSwitch.addEventListener("click", togglePanelSide);
   els.clearBtn.addEventListener("click", confirmClearChat);
@@ -454,6 +500,7 @@ function wireEvents() {
   // SETTINGS-VIEW: the full-panel controls mirror the dialog's — same handlers,
   // so both stay in sync (updateThemeUI / togglePanelSide / setGoogleUI write both).
   els.fullThemeSwitch.addEventListener("click", toggleTheme);
+  els.fullMonoSwitch.addEventListener("click", toggleMono); // MONO: black-and-white skin
   els.fullSideSwitch.addEventListener("click", togglePanelSide);
   els.fullChangeShortcut.addEventListener("click", () =>
     chrome.tabs.create({ url: "chrome://extensions/shortcuts" }).catch(() => {})
@@ -462,6 +509,7 @@ function wireEvents() {
   els.fullGoogleSignIn.addEventListener("click", onGoogleButton);
   els.sendSupport.addEventListener("click", submitSupport);
   els.grantGmail.addEventListener("click", onGrantGmail); // SUPPORT: explicit Gmail consent
+  els.appsSwitch.addEventListener("click", onToggleApps); // CONNECTIONS: enable/disable app actions
   els.supportText.addEventListener("input", () => { updateSupportCount(); saveSupportDraft(); });
   els.supportEmail.addEventListener("input", () => { clearSupportError(); saveSupportDraft(); });
   // Topic chips: single-select toggle (click the active one to deselect).
@@ -680,15 +728,20 @@ function buildDropdowns(saved) {
   const disabledModels = new Set(MODELS.flatMap((g) => g.options.filter((o) => o[3]).map((o) => o[0])));
   const savedRaw = saved[UI_KEYS.model];
   const savedModel = modelValues.has(savedRaw) && !disabledModels.has(savedRaw) ? savedRaw : "anthropic:claude-opus-4-8";
-  dd.model = createDropdown("model", MODELS, savedModel, (v) => persistUI(UI_KEYS.model, v));
-  dd.task = createDropdown("task", TASKS, saved[UI_KEYS.task] || "explainer", (v) => persistUI(UI_KEYS.task, v));
-  dd.stack = createDropdown("stack", STACKS, saved[UI_KEYS.stack] || "auto", (v) => persistUI(UI_KEYS.stack, v));
-  dd.tone = createDropdown("tone", TONES, saved[UI_KEYS.tone] || "detailed", (v) => persistUI(UI_KEYS.tone, v));
-  els.config.append(dd.model.el, dd.task.el, dd.stack.el, dd.tone.el);
+  dd.model = createDropdown("model", MODELS, savedModel, (v) => persistUI(UI_KEYS.model, v), { tooltip: "Model" });
+  dd.task = createDropdown("task", TASKS, saved[UI_KEYS.task] || "explainer", (v) => persistUI(UI_KEYS.task, v), { icons: TASK_ICONS, tooltip: "Mode", clearable: true, clearTo: "explainer" });
+  dd.stack = createDropdown("stack", STACKS, saved[UI_KEYS.stack] || "auto", (v) => persistUI(UI_KEYS.stack, v), { tooltip: "Tech stack" });
+  dd.tone = createDropdown("tone", TONES, saved[UI_KEYS.tone] || "detailed", (v) => persistUI(UI_KEYS.tone, v), { tooltip: "Output tone" });
+  // DOM order = visual order in the composer bar (mode → stack → tone → model), so
+  // tab order walks the bar left-to-right. CSS pushes the model pill to the right end.
+  els.config.append(dd.task.el, dd.stack.el, dd.tone.el, dd.model.el);
 }
 
 // `source` is either a flat [[value,label],...] or grouped [{label,options}].
-function createDropdown(name, source, initial, onChange) {
+// opts.icons: { value → trusted inline SVG } — rendered before each menu label AND on
+// the closed trigger (the Cursor-style mode pill), swapped on select.
+function createDropdown(name, source, initial, onChange, opts) {
+  const icons = (opts && opts.icons) || null;
   const groups = Array.isArray(source[0]) ? [{ label: null, options: source }] : source;
   const flat = [];
 
@@ -699,10 +752,28 @@ function createDropdown(name, source, initial, onChange) {
   trigger.type = "button";
   trigger.setAttribute("aria-haspopup", "listbox");
   trigger.setAttribute("aria-expanded", "false");
+  if (opts && opts.tooltip) trigger.dataset.tooltip = opts.tooltip; // themed hover tooltip names the pill
   const valueEl = el("span", "dd-value");
   const chev = el("span", "dd-chevron");
   chev.innerHTML = CHEVRON_SVG;
-  trigger.append(valueEl, chev);
+  const triggerIcon = icons ? el("span", "dd-trigger-icon") : null;
+  // MODE CHIP: an optional × that resets the pill to its default value (opts.clearTo). It sits
+  // in the trigger but stops propagation so a click clears instead of opening the menu.
+  const clearBtn = opts && opts.clearable ? el("span", "dd-clear") : null;
+  if (clearBtn) {
+    clearBtn.innerHTML = CLEAR_X_SVG; // static trusted inline SVG
+    clearBtn.setAttribute("role", "button");
+    clearBtn.setAttribute("aria-label", "Reset to default");
+    clearBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      select((opts && opts.clearTo) || flat[0][0]);
+      close();
+    });
+  }
+  const tail = clearBtn ? [valueEl, clearBtn, chev] : [valueEl, chev];
+  if (triggerIcon) trigger.append(triggerIcon, ...tail);
+  else trigger.append(...tail);
 
   const menu = el("div", "dd-menu");
   menu.setAttribute("role", "listbox");
@@ -721,6 +792,11 @@ function createDropdown(name, source, initial, onChange) {
       const opt = el("div", "dd-option");
       opt.setAttribute("role", "option");
       opt.dataset.value = value;
+      if (icons && icons[value]) {
+        const ic = el("span", "dd-option-icon");
+        ic.innerHTML = icons[value]; // static trusted inline SVG
+        opt.append(ic);
+      }
       const lab = el("span", "dd-option-label");
       lab.textContent = label;
       opt.append(lab);
@@ -767,6 +843,8 @@ function createDropdown(name, source, initial, onChange) {
       if (onChange) onChange(v);
     }
     valueEl.textContent = shortFor(v);
+    wrap.dataset.value = v; // MODE CHIP: drives the per-mode bubble color via CSS
+    if (triggerIcon) triggerIcon.innerHTML = (icons && icons[v]) || ""; // static trusted inline SVG
     optionEls.forEach((node, val) => node.setAttribute("aria-selected", val === v ? "true" : "false"));
   }
   function setActive(i) {
@@ -868,7 +946,21 @@ function closeAllDropdowns() {
 // ---- Theme -----------------------------------------------------------------
 
 function currentTheme() {
-  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  const t = document.documentElement.dataset.theme;
+  return THEMES.has(t) ? t : "dark";
+}
+const isMono = () => currentTheme() === "mono";
+// The dark/light base to fall back to when mono turns off (mono itself is dark-bg).
+function baseTheme() {
+  if (!isMono()) return currentTheme();
+  try {
+    const b = localStorage.getItem(BASE_THEME_KEY);
+    if (b === "dark" || b === "light") return b;
+  } catch (_) {}
+  return "dark";
+}
+function setBase(b) {
+  try { localStorage.setItem(BASE_THEME_KEY, b); } catch (_) {}
 }
 function setTheme(t) {
   document.documentElement.dataset.theme = t;
@@ -876,15 +968,36 @@ function setTheme(t) {
     localStorage.setItem(THEME_KEY, t); // local cache for FOUC-free first paint
   } catch (_) {}
   chrome.storage.sync.set({ [THEME_SYNC_KEY]: t }).catch(() => {}); // SYNC across devices
-  updateThemeUI(t);
+  updateThemeUI();
 }
+// Dark-mode switch: flips the dark/light BASE. While mono is on the base changes
+// underneath (the switch is disabled in the UI), so this is a no-op on the visible skin.
 function toggleTheme() {
-  setTheme(currentTheme() === "dark" ? "light" : "dark");
+  const nextBase = baseTheme() === "dark" ? "light" : "dark";
+  setBase(nextBase);
+  if (isMono()) updateThemeUI();
+  else setTheme(nextBase);
 }
-function updateThemeUI(t) {
-  const on = t === "dark" ? "true" : "false";
-  els.themeSwitch.setAttribute("aria-checked", on);
-  els.fullThemeSwitch.setAttribute("aria-checked", on); // SETTINGS-VIEW: mirrored control
+// Monochrome switch: enter mono (remembering the base) or restore the base.
+function toggleMono() {
+  if (isMono()) {
+    setTheme(baseTheme());
+  } else {
+    setBase(currentTheme()); // remember dark/light to come back to
+    setTheme("mono");
+  }
+}
+function updateThemeUI() {
+  const mono = isMono();
+  const darkOn = baseTheme() === "dark" ? "true" : "false";
+  // Dark switches reflect the BASE; disabled while mono owns the palette.
+  for (const sw of [els.themeSwitch, els.fullThemeSwitch]) {
+    if (!sw) continue;
+    sw.setAttribute("aria-checked", darkOn);
+    sw.toggleAttribute("disabled", mono);
+    sw.classList.toggle("is-locked", mono);
+  }
+  if (els.fullMonoSwitch) els.fullMonoSwitch.setAttribute("aria-checked", mono ? "true" : "false");
 }
 
 // ---- Side-panel placement --------------------------------------------------
@@ -1049,11 +1162,38 @@ let supportTopic = "";      // "" | "Bug" | "Idea" | "Question" — rides the me
 let supportDraftTimer = null;
 let supportRestored = false; // gate: don't persist before the boot restore has loaded the draft
 
-// Single-select toggle for the Bug/Idea/Question chips.
-function setSupportTopic(topic) {
+// The picked chip retitles the box + tailors its placeholder, so the choice is
+// visible in the text section (not just the chip's own fill). "" = no chip picked.
+const SUPPORT_TOPIC_LABELS = {
+  "": "What happened?", Bug: "Bug report", Idea: "Your idea", Question: "Your question"
+};
+const SUPPORT_TOPIC_PLACEHOLDERS = {
+  "": "Describe the bug or share feedback — what did you expect, and what happened instead?",
+  Bug: "What did you expect, and what happened instead?",
+  Idea: "What would you like Companion to do?",
+  Question: "What would you like to know?"
+};
+
+// Single-select toggle for the Bug/Idea/Question chips. `animate` is suppressed on the
+// boot draft-restore (no first-paint flash — same idea as the `booted` placeholder gate).
+function setSupportTopic(topic, animate = true) {
   supportTopic = topic || "";
   for (const chip of els.supportTopics.querySelectorAll(".topic-chip")) {
     chip.setAttribute("aria-pressed", String(chip.dataset.topic === supportTopic));
+  }
+  // Retitle the box + swap the placeholder to reflect the pick.
+  if (els.supportTextLabel) {
+    els.supportTextLabel.textContent = SUPPORT_TOPIC_LABELS[supportTopic] || SUPPORT_TOPIC_LABELS[""];
+    if (animate && booted) {
+      // Replay the fade-up: drop the class, force a reflow, re-add (reduced-motion
+      // zeroes the duration via the global rule, so this is a no-op there).
+      els.supportTextLabel.classList.remove("label-swap");
+      void els.supportTextLabel.offsetWidth;
+      els.supportTextLabel.classList.add("label-swap");
+    }
+  }
+  if (els.supportText) {
+    els.supportText.placeholder = SUPPORT_TOPIC_PLACEHOLDERS[supportTopic] || SUPPORT_TOPIC_PLACEHOLDERS[""];
   }
 }
 
@@ -1082,7 +1222,7 @@ async function restoreSupportDraft() {
       // NO draft, so a deleted address can never silently reappear and get re-sent.
       if (typeof d.text === "string" && d.text) { els.supportText.value = d.text; updateSupportCount(); }
       if (typeof d.email === "string") els.supportEmail.value = d.email;
-      if (typeof d.topic === "string" && d.topic) setSupportTopic(d.topic);
+      if (typeof d.topic === "string" && d.topic) setSupportTopic(d.topic, false);
     } else {
       const local = await chrome.storage.local.get(SUPPORT_EMAIL_KEY).catch(() => ({}));
       if (typeof local[SUPPORT_EMAIL_KEY] === "string") els.supportEmail.value = local[SUPPORT_EMAIL_KEY];
@@ -1369,6 +1509,47 @@ let gmailGranted = false;
 async function refreshGmailStatus() {
   const res = await chrome.runtime.sendMessage({ type: "GMAIL_STATUS" }).catch(() => null);
   setGmailUI(res || { transport: "gmail", granted: false });
+}
+
+// CONNECTIONS: reflect the app-actions opt-in + the tool catalog, and toggle it.
+const TOOL_LABELS = { send_email: "Send email from your Gmail", create_task: "Create a task in Google Tasks", list_tasks: "List your Google Tasks", save_note: "Save a note to Google Drive" };
+async function refreshAppsStatus() {
+  const res = await chrome.runtime.sendMessage({ type: "APPS_STATUS" }).catch(() => null);
+  setAppsUI(res && res.ok ? res : { enabled: false, tools: [] });
+}
+function setAppsUI(s) {
+  const enabled = !!s.enabled;
+  els.appsSwitch.setAttribute("aria-checked", enabled ? "true" : "false");
+  els.appsSwitch.classList.toggle("on", enabled);
+  // The capability list + reassurance note only make sense once actions are on.
+  els.appsList.hidden = !enabled;
+  els.appsNote.hidden = !enabled;
+  els.appsList.textContent = "";
+  if (enabled) {
+    for (const t of s.tools || []) {
+      const li = el("li", "apps-item");
+      const dot = el("span", "apps-dot" + (t.sideEffecting ? " side" : ""));
+      dot.setAttribute("aria-hidden", "true");
+      const label = span("apps-label", TOOL_LABELS[t.name] || t.name);
+      li.append(dot, label);
+      if (t.sideEffecting) li.append(span("apps-tag", "needs approval"));
+      els.appsList.appendChild(li);
+    }
+  }
+}
+async function onToggleApps() {
+  const next = els.appsSwitch.getAttribute("aria-checked") !== "true";
+  els.appsSwitch.setAttribute("aria-checked", next ? "true" : "false");
+  els.appsSwitch.classList.toggle("on", next);
+  const res = await chrome.runtime.sendMessage({ type: "SET_APPS_ENABLED", enabled: next }).catch(() => null);
+  if (res && res.ok) {
+    refreshAppsStatus();
+    showToast(next ? "App actions on — ask me to send email or make a task." : "App actions off.");
+  } else {
+    // Revert the optimistic flip on failure.
+    els.appsSwitch.setAttribute("aria-checked", next ? "false" : "true");
+    els.appsSwitch.classList.toggle("on", !next);
+  }
 }
 function setGmailUI(s) {
   if ((s.transport || "gmail") !== "gmail") { els.gmailConnectRow.hidden = true; return; } // relay → not needed
@@ -1971,6 +2152,7 @@ function setSettingsView(on) {
     refreshShortcutUI(); // reflect a rebind made while the panel was open
     refreshGoogleStatus(); // Gemini sign-in state (writes both button copies)
     refreshGmailStatus();  // SUPPORT: Gmail-permission state for the Connect Gmail control
+    refreshAppsStatus();   // CONNECTIONS: app-actions opt-in + tool catalog
     loadUsage(); // token-spend ledger (animates in)
     els.settingsView.scrollTop = 0;
   }
@@ -3009,6 +3191,8 @@ function runAnalysis(payload) {
   let thinkBuffer = "";
   let started = false; // first content of any kind → clear the skeleton
   let answerStarted = false; // first answer token → collapse the reasoning block
+  const toolActivity = []; // APP CONNECTIVITY: tool chips for this turn (persisted with the answer)
+  const agentActivity = []; // MULTITASK: per-agent rows for this turn (persisted with the answer)
   const start = () => {
     if (!started) {
       started = true;
@@ -3026,6 +3210,7 @@ function runAnalysis(payload) {
   // leak its listeners and double-stream into the thread). cleanupPort() is idempotent.
   cleanupPort();
   streamPort = chrome.runtime.connect({ name: "AI_STREAM" });
+  const thisPort = streamPort; // capture THIS turn's port so a late approval click targets it, not a newer stream
 
   // Frame-batched rendering: coalesce every token that arrives within one display
   // frame into a SINGLE parse+reconcile, instead of one per token. parseBlocks is
@@ -3073,6 +3258,12 @@ function runAnalysis(payload) {
       case "STATUS":
         if (!started) assistant.setStatus(msg.text);
         break;
+      case "WEB_SEARCH":
+        // WEB SEARCH: render "Searching the web…" / "Searched · N sources" into the
+        // thinking block. start() clears the skeleton (search can precede the first token).
+        start();
+        assistant.webSearch(msg);
+        break;
       case "THINK_DELTA":
         start();
         thinkBuffer += msg.text; // cheap append now; render coalesced to the next frame
@@ -3094,15 +3285,53 @@ function runAnalysis(payload) {
         if (thinkBuffer) assistant.thinking(thinkBuffer);
         assistant.render(parseBlocks(buffer));
         assistant.finish();
+        if (msg.sources && msg.sources.length) assistant.setSources(msg.sources); // WEB SEARCH: pages used
         // Per-response token transparency: the worker reports usage on STREAM_END.
         const tok = msg.usage ? (Number(msg.usage.in) || 0) + (Number(msg.usage.out) || 0) : 0;
         if (tok > 0) showResponseTokens(assistant.node, tok);
-        if (buffer.trim()) recordChat({ role: "assistant", text: buffer, tokens: tok || undefined });
+        // APP CONNECTIVITY: persist a compact record of any tool activity so a reload
+        // shows what the assistant did (chips are rebuilt in restoreChat).
+        const toolsRec = toolActivity.length
+          ? toolActivity.map((t) => ({ name: t.name, args: t.args, status: t.status, summary: t.summary || "" }))
+          : undefined;
+        const srcRec = msg.sources && msg.sources.length ? msg.sources : undefined; // WEB SEARCH: persist pages used
+        const agentsRec = agentActivity.length ? agentActivity.map((a) => ({ label: a.label, ok: a.ok })) : undefined; // MULTITASK
+        if (buffer.trim() || toolsRec || srcRec || agentsRec)
+          recordChat({ role: "assistant", text: buffer, tokens: tok || undefined, tools: toolsRec, sources: srcRec, agents: agentsRec });
         autoRetryCount = 0;
         currentAssistant = null;
         setStreaming(false);
-        if (buffer.trim()) placeRetryButton(assistant.node); // recorded answer → inline Retry icon
+        if (buffer.trim() || toolsRec) placeRetryButton(assistant.node); // recorded answer → inline Retry icon
         cleanupPort();
+        break;
+      }
+      case "AGENT_START":
+        start(); // agents running implies the request succeeded — clear the skeleton
+        assistant.agentStart(msg.id, msg.label);
+        agentActivity.push({ id: msg.id, label: msg.label || "Agent", ok: false });
+        break;
+      case "AGENT_END": {
+        assistant.agentEnd(msg.id, msg.ok);
+        const rec = agentActivity.find((a) => a.id === msg.id);
+        if (rec) rec.ok = !!msg.ok;
+        break;
+      }
+      case "TOOL_CALL":
+        start(); // a tool call implies the request succeeded — clear the skeleton
+        assistant.toolCall(msg.id, msg.name, msg.args);
+        toolActivity.push({ id: msg.id, name: msg.name, args: msg.args || {}, status: "pending" });
+        break;
+      case "TOOL_AWAITING_APPROVAL":
+        assistant.toolApproval(msg.id, msg.name, (approve) => {
+          // Post to THIS turn's port. If it's already disconnected the worker auto-denies
+          // (abort/timeout), so a dropped decision can never execute an unapproved action.
+          try { thisPort.postMessage({ type: "TOOL_DECISION", id: msg.id, approve }); } catch (_) {}
+        });
+        break;
+      case "TOOL_RESULT": {
+        assistant.toolResult(msg.id, msg.ok, msg.denied, msg.summary);
+        const rec = toolActivity.find((t) => t.id === msg.id);
+        if (rec) { rec.status = msg.ok ? "done" : msg.denied ? "denied" : "failed"; rec.summary = msg.summary || ""; }
         break;
       }
       case "ERROR":
@@ -3128,8 +3357,19 @@ function runAnalysis(payload) {
   streamPort.postMessage(payload);
 }
 
-function retryLast() {
-  if (lastAnalyze && !streaming) runAnalysis(lastAnalyze);
+// Error-card Retry. Remove the errored bubble that hosts the clicked card BEFORE
+// re-firing, so the fresh answer doesn't stream in BELOW a now-stale error card —
+// and so a second click on that superseded card can't persist a DUPLICATE
+// assistant record (errored turns aren't in chatLog, so only the DOM node needs
+// dropping; contrast retryLatest, which also splices the record). closest() targets
+// the exact clicked bubble, so a later good answer below it stays put. The
+// no-event fallback preserves the original re-fire-only behavior.
+function retryLast(e) {
+  if (!lastAnalyze || streaming) return;
+  const btn = e && e.currentTarget;
+  const bubble = btn && btn.closest ? btn.closest(".msg.assistant") : null;
+  if (bubble) bubble.remove();
+  runAnalysis(lastAnalyze);
 }
 
 // ---- Per-response Retry button (regenerate the latest answer in place) ------
@@ -3349,6 +3589,17 @@ function restoreChat(saved) {
       } else {
         const a = createAssistantMessage();
         a.clearSkeleton();
+        // APP CONNECTIVITY: rebuild tool chips (static, final state — no approval card).
+        if (Array.isArray(rec.tools)) {
+          rec.tools.forEach((t, i) => {
+            if (!t || typeof t !== "object" || !t.name) return; // skip a corrupt persisted entry, don't abort restore
+            const cid = "r" + i;
+            a.toolCall(cid, t.name, t.args || {});
+            const st = t.status || "done";
+            a.toolResult(cid, st === "done", st === "denied", t.summary || "");
+          });
+        }
+        if (Array.isArray(rec.agents)) a.agentRestore(rec.agents); // MULTITASK: rebuild the agent rows
         // PERF: parse each saved message on the worker thread so reopening a long
         // history doesn't block the main thread / freeze animations. Bubbles are
         // created in order synchronously; each fills in when its parse resolves.
@@ -3356,6 +3607,7 @@ function restoreChat(saved) {
           parseBlocksAsync(rec.text || "").then((blocks) => {
             a.render(blocks);
             a.finish();
+            if (Array.isArray(rec.sources)) a.setSources(rec.sources); // WEB SEARCH: restore the Sources list
             if (rec.tokens) showResponseTokens(a.node, rec.tokens); // restore the per-response token line
           })
         );
@@ -3482,6 +3734,10 @@ const SLASH_COMMANDS = [
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>' },
   { name: "capture", label: "Capture a screen area", run: () => startCapture(),
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>' },
+  { name: "email", label: "Send an email", run: () => startComposerWith("Email "),
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/></svg>' },
+  { name: "note", label: "Make a task", run: () => startComposerWith("Make a task to "),
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>' },
   { name: "snippets", label: "View saved snippets", run: () => setSnippetsView(true),
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l8-4 8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4"/><path d="M4 17l8 4 8-4"/></svg>' },
   { name: "clear", label: "Clear the conversation", run: () => confirmClearChat(),
@@ -3575,6 +3831,17 @@ function closeSlashMenu() {
   slashActive = -1;
   slashItems = [];
 }
+// Prefill the composer with a natural-language starter (used by /email, /note) and
+// place the caret at the end so the user just keeps typing.
+function startComposerWith(text) {
+  els.prompt.value = text;
+  els.prompt.focus();
+  autoGrow();
+  updateSendEnabled();
+  const n = els.prompt.value.length;
+  try { els.prompt.setSelectionRange(n, n); } catch (_) {}
+}
+
 function selectSlash(cmd) {
   closeSlashMenu();
   if (cmd.arg) {
@@ -3841,6 +4108,12 @@ function createAssistantMessage() {
   const msgBody = el("div", "msg-body");
   msgBody.append(skeleton, content);
 
+  // APP CONNECTIVITY: tool-activity area — chips (running → done/denied/failed) and the
+  // in-thread approval card for side-effecting actions. Sits above the answer text.
+  const toolArea = el("div", "tool-area");
+  toolArea.hidden = true;
+  const toolChips = new Map(); // id → { chip, label, icon, name, args, card? }
+
   const actions = el("div", "msg-actions");
   const speakBtn = toolButton(ICON.speaker, "Read aloud");
   const copyBtn = toolButton(ICON.copy, "Copy response");
@@ -3848,7 +4121,7 @@ function createAssistantMessage() {
   speakBtn.addEventListener("click", () => toggleSpeak(speakBtn, () => messageText(content)));
   copyBtn.addEventListener("click", () => copyToClipboard(messageText(content, true), copyBtn)); // BUG-FIX: include code blocks
 
-  wrap.append(role, status, msgBody, actions);
+  wrap.append(role, status, toolArea, msgBody, actions);
   els.thread.appendChild(wrap);
   // Reveal the new bubble by gently sliding it into view (block:"end") rather than
   // snapping the container. Smooth on the live path; instant while restoreChat()
@@ -3884,6 +4157,15 @@ function createAssistantMessage() {
   let thinkSupported = true;   // SHOW-THINKING: STREAM_START sets this per resolved model
   let thinkModelLabel = "";    // model name, for the "doesn't expose reasoning" notice
   let gotThinking = false;     // did any THINK_DELTA actually arrive?
+  // WEB SEARCH: search-activity rows live INSIDE the think block (a sibling of thinkBody so
+  // the reasoning-text overwrite never clobbers them). searchRows is a FIFO of pending
+  // "Searching…" rows, resolved in order by the paired results events from the worker.
+  let searchActivity = null;
+  let searchRows = [];
+  let gotSearch = false;
+  // MULTITASK: per-agent activity rows (above the thinking block). agentRows keys by agent id.
+  let agentArea = null;
+  const agentRows = new Map();
   function ensureThink() {
     if (thinkEl) return;
     thinkEl = el("details", "think");
@@ -3902,6 +4184,13 @@ function createAssistantMessage() {
     thinkBody = el("div", "think-body");
     thinkEl.append(sum, thinkBody);
     wrap.insertBefore(thinkEl, status);
+  }
+  // WEB SEARCH: lazily create the search-activity strip at the TOP of the think block.
+  function ensureSearchArea() {
+    ensureThink();
+    if (searchActivity) return;
+    searchActivity = el("div", "search-activity");
+    thinkEl.insertBefore(searchActivity, thinkBody);
   }
 
   // Tear down the dissolve: drop the skeleton and return the text layer to normal
@@ -3955,6 +4244,131 @@ function createAssistantMessage() {
     collapseThinking() {
       if (thinkEl) thinkEl.open = false;
     },
+    // WEB SEARCH: render one activity row per search — "Searching the web…" (with a spinner)
+    // resolving to "Searched the web · N sources". Anthropic streams start→results live;
+    // Gemini delivers only results (grounding arrives at the end), handled by the no-pending
+    // branch. createElement/textContent only.
+    webSearch(msg) {
+      gotSearch = true;
+      ensureSearchArea();
+      if (msg.kind === "start") {
+        const row = el("div", "search-row pending");
+        const ic = el("span", "search-row-icon");
+        ic.setAttribute("aria-hidden", "true");
+        ic.innerHTML = GLOBE_SVG; // static, trusted markup
+        const spin = el("span", "search-row-spin");
+        spin.setAttribute("aria-hidden", "true");
+        row.append(ic, span("search-row-label", "Searching the web…"), spin);
+        searchActivity.appendChild(row);
+        searchRows.push(row);
+      } else if (msg.kind === "results") {
+        let row = searchRows.shift();
+        if (!row) {
+          row = el("div", "search-row");
+          const ic = el("span", "search-row-icon");
+          ic.setAttribute("aria-hidden", "true");
+          ic.innerHTML = GLOBE_SVG;
+          row.append(ic, span("search-row-label", ""));
+          searchActivity.appendChild(row);
+        }
+        row.classList.remove("pending");
+        row.classList.add("done");
+        const spin = row.querySelector(".search-row-spin");
+        if (spin) spin.remove();
+        const ic = row.querySelector(".search-row-icon");
+        if (ic) ic.innerHTML = CHECK_SVG;
+        const q = (msg.query || "").trim();
+        const n = Number(msg.count) || 0;
+        const lbl = row.querySelector(".search-row-label");
+        if (lbl)
+          lbl.textContent =
+            "Searched the web" +
+            (q ? " · “" + q.slice(0, 80) + "”" : "") +
+            (n ? " · " + n + " source" + (n === 1 ? "" : "s") : "");
+      } else if (msg.kind === "error") {
+        const row = searchRows.shift();
+        if (row) {
+          row.classList.remove("pending");
+          const spin = row.querySelector(".search-row-spin");
+          if (spin) spin.remove();
+          const lbl = row.querySelector(".search-row-label");
+          if (lbl) lbl.textContent = "Web search unavailable";
+        }
+      }
+    },
+    // WEB SEARCH: a "Sources" list of the pages the answer used, under the reply. Links pass
+    // through safeUrl() (http/https only) + rel=noopener; text-only (no remote favicons → CSP-safe).
+    setSources(list) {
+      if (!Array.isArray(list) || !list.length) return;
+      const box = el("div", "msg-sources");
+      box.append(span("msg-sources-title", "Sources"));
+      const ol = el("ol", "msg-sources-list");
+      let n = 0;
+      for (const s of list) {
+        const url = safeUrl(s && s.url);
+        if (!url) continue;
+        const li = el("li", "msg-sources-item");
+        const a = el("a", "msg-sources-link");
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = (s.title && String(s.title).trim()) || hostOf(url);
+        li.append(a);
+        ol.append(li);
+        n++;
+      }
+      if (n) {
+        box.append(ol);
+        content.appendChild(box);
+      }
+    },
+    // MULTITASK: one activity row per parallel agent, above the thinking block. The row goes
+    // "◐ <role> — working…" → "✓ <role> — done" (or "failed"). createElement/textContent only.
+    agentStart(id, label) {
+      if (!agentArea) {
+        agentArea = el("div", "agent-area");
+        wrap.insertBefore(agentArea, status);
+      }
+      const row = el("div", "agent-row pending");
+      const ic = el("span", "agent-row-icon");
+      ic.setAttribute("aria-hidden", "true");
+      ic.innerHTML = AGENT_SVG; // static, trusted markup
+      const spin = el("span", "agent-row-spin");
+      spin.setAttribute("aria-hidden", "true");
+      const name = label || "Agent";
+      row.append(ic, span("agent-row-label", name + " — working…"), spin);
+      agentArea.appendChild(row);
+      agentRows.set(id, { row, name });
+    },
+    agentEnd(id, ok) {
+      const r = agentRows.get(id);
+      if (!r) return;
+      r.row.classList.remove("pending");
+      r.row.classList.add(ok ? "done" : "failed");
+      const spin = r.row.querySelector(".agent-row-spin");
+      if (spin) spin.remove();
+      const ic = r.row.querySelector(".agent-row-icon");
+      if (ic && ok) ic.innerHTML = CHECK_SVG;
+      const lbl = r.row.querySelector(".agent-row-label");
+      if (lbl) lbl.textContent = r.name + (ok ? " — done" : " — failed");
+    },
+    agentRestore(list) {
+      if (!Array.isArray(list) || !list.length) return;
+      if (!agentArea) {
+        agentArea = el("div", "agent-area");
+        wrap.insertBefore(agentArea, status);
+      }
+      for (const a of list) {
+        const ok = !!(a && a.ok);
+        const row = el("div", "agent-row " + (ok ? "done" : "failed"));
+        const ic = el("span", "agent-row-icon");
+        ic.setAttribute("aria-hidden", "true");
+        ic.innerHTML = ok ? CHECK_SVG : AGENT_SVG;
+        const name = (a && a.label) || "Agent";
+        row.append(ic, span("agent-row-label", name + (ok ? " — done" : " — failed")));
+        agentArea.appendChild(row);
+      }
+    },
     render(blocks, live) {
       reconcile(content, blocks, live); // live=true while streaming → defer the live code block's highlight
       placeCaret();
@@ -3966,7 +4380,7 @@ function createAssistantMessage() {
       // SHOW-THINKING: a model that doesn't expose reasoning streamed no THINK_DELTA — still
       // surface a "Show thinking" toggle, opening to a notice explaining why. Skip it on a
       // user-cancelled turn (the answer was aborted, not genuinely "thinking-less").
-      if (!cancelled && !gotThinking && !thinkSupported) {
+      if (!cancelled && !gotThinking && !gotSearch && !thinkSupported) {
         ensureThink();
         thinkEl.classList.add("think-empty");
         const m = thinkModelLabel || "This model";
@@ -3983,6 +4397,66 @@ function createAssistantMessage() {
       actions.remove();
       content.appendChild(buildErrorCard(err));
       scrollThread();
+    },
+    // APP CONNECTIVITY: a tool call started — add a running chip.
+    toolCall(id, name, args) {
+      toolArea.hidden = false;
+      const chip = el("div", "tool-chip pending");
+      chip.dataset.id = id;
+      const icon = el("span", "tool-chip-icon");
+      icon.innerHTML = toolChipIcon(name); // static, trusted inline SVG
+      const label = span("tool-chip-label", toolPhrase(name, "run"));
+      const spin = el("span", "tool-chip-spin");
+      spin.setAttribute("aria-hidden", "true");
+      chip.append(icon, label, spin);
+      toolArea.appendChild(chip);
+      toolChips.set(id, { chip, label, icon, spin, name, args: args || {} });
+    },
+    // Render the Approve/Deny card for a side-effecting call; onDecide(true|false).
+    toolApproval(id, name, onDecide) {
+      const rec = toolChips.get(id);
+      if (!rec) return;
+      if (rec.spin) { rec.spin.remove(); rec.spin = null; }
+      rec.label.textContent = toolPhrase(name, "await");
+      const card = el("div", "tool-approve");
+      const head = span("tool-approve-head", toolApprovalTitle(name));
+      const body = el("div", "tool-approve-body");
+      renderApprovalArgs(body, name, rec.args); // textContent-only field rows
+      const row = el("div", "tool-approve-actions");
+      const deny = el("button", "btn-quiet tool-deny");
+      deny.type = "button";
+      deny.textContent = "Deny";
+      const ok = el("button", "btn-primary tool-approve-ok");
+      ok.type = "button";
+      ok.textContent = toolApproveLabel(name);
+      row.append(deny, ok);
+      card.append(head, body, row);
+      toolArea.appendChild(card);
+      rec.card = card;
+      let done = false;
+      const decide = (approve) => {
+        if (done) return;
+        done = true;
+        card.remove();
+        rec.card = null;
+        onDecide(approve);
+      };
+      ok.addEventListener("click", () => decide(true));
+      deny.addEventListener("click", () => decide(false));
+      if (!restoringChat) card.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
+    },
+    // A tool finished (or was denied/failed) — settle the chip to its final state.
+    toolResult(id, ok, denied, summary) {
+      const rec = toolChips.get(id);
+      if (!rec) return;
+      if (rec.card) { rec.card.remove(); rec.card = null; }
+      if (rec.spin) { rec.spin.remove(); rec.spin = null; }
+      const kind = ok ? "done" : denied ? "denied" : "failed";
+      rec.chip.classList.remove("pending");
+      rec.chip.classList.add(kind);
+      rec.icon.innerHTML = toolResultIcon(kind); // ✓ / ⃠ / ✕ (static, trusted)
+      rec.label.textContent = summary || toolPhrase(rec.name, kind);
+      if (rec.chip.dataset) rec.chip.dataset.kind = kind;
     }
   };
 }
@@ -3994,6 +4468,66 @@ function toolButton(svg, label) {
   b.setAttribute("aria-label", label);   // accessible name unchanged
   b.innerHTML = svg; // static, trusted icon markup
   return b;
+}
+
+// ---- App-connectivity tool UI helpers --------------------------------------
+// All SVG here is static, trusted markup (never model output) → innerHTML is XSS-safe;
+// every value that comes from a tool call is written via textContent below.
+const TOOL_ICONS = {
+  send_email: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/></svg>',
+  create_task: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+  list_tasks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>',
+  save_note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9l7-7V5a2 2 0 0 0-2-2z"/><path d="M14 21v-5a2 2 0 0 1 2-2h5"/></svg>'
+};
+const TOOL_ICON_GENERIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.1 2.1-2-2 2.1-2.1z"/></svg>';
+function toolChipIcon(name) { return TOOL_ICONS[name] || TOOL_ICON_GENERIC; }
+function toolResultIcon(kind) {
+  if (kind === "done") return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+  if (kind === "denied") return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>';
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+}
+const TOOL_PHRASES = {
+  send_email: { run: "Preparing email…", await: "Waiting for your approval…", done: "Email sent", denied: "Email declined", failed: "Email failed" },
+  create_task: { run: "Preparing task…", await: "Waiting for your approval…", done: "Task created", denied: "Task declined", failed: "Task failed" },
+  list_tasks: { run: "Reading your tasks…", await: "Waiting…", done: "Read your tasks", denied: "Declined", failed: "Couldn't read tasks" },
+  save_note: { run: "Preparing note…", await: "Waiting for your approval…", done: "Note saved to Drive", denied: "Note declined", failed: "Couldn't save note" }
+};
+function toolPhrase(name, kind) {
+  const t = TOOL_PHRASES[name];
+  return (t && t[kind]) || (kind === "run" ? "Working…" : kind === "await" ? "Waiting for your approval…" : kind === "done" ? "Done" : kind === "denied" ? "Declined" : "Failed");
+}
+function toolApprovalTitle(name) {
+  if (name === "send_email") return "Send this email?";
+  if (name === "create_task") return "Create this task?";
+  if (name === "save_note") return "Save this note?";
+  return "Approve this action?";
+}
+function toolApproveLabel(name) {
+  if (name === "send_email") return "Send";
+  if (name === "create_task") return "Create";
+  if (name === "save_note") return "Save";
+  return "Approve";
+}
+// Render the approval card's argument preview as label/value rows — value via textContent.
+function renderApprovalArgs(host, name, args) {
+  const rows = [];
+  if (name === "send_email") {
+    rows.push(["To", args.to || ""], ["Subject", args.subject || ""], ["Message", args.body || ""]);
+  } else if (name === "create_task") {
+    rows.push(["Task", args.title || ""]);
+    if (args.notes) rows.push(["Notes", args.notes]);
+    if (args.due) rows.push(["Due", args.due]);
+  } else if (name === "save_note") {
+    rows.push(["Title", args.title || ""]);
+    if (args.body) rows.push(["Note", args.body]);
+  } else {
+    for (const k of Object.keys(args || {})) rows.push([k, String(args[k])]);
+  }
+  for (const [k, v] of rows) {
+    const row = el("div", "tool-arg-row");
+    row.append(span("tool-arg-key", k), span("tool-arg-val", String(v)));
+    host.appendChild(row);
+  }
 }
 
 // ---- Tooltips ---------------------------------------------------------------
@@ -4791,6 +5325,10 @@ function appendEmphasis(parent, text) {
 function safeUrl(url) {
   const u = (url || "").trim();
   return /^(https?:|mailto:)/i.test(u) ? u : null;
+}
+// WEB SEARCH: a compact host label for a source link when it has no title.
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch (_) { return url; }
 }
 
 // ---- Syntax highlighting (lightweight, one tokenizer) ----------------------

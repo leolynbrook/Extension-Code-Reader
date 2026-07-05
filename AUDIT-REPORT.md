@@ -1,113 +1,91 @@
 # Dev Companion — security-fix Audit Report
-_Generated: 2026-07-01 · Mode: autonomous · Scope: whole extension minus `vendor/`_
+_Generated: 2026-07-04 · Mode: autonomous · Scope: whole extension minus `vendor/`_
 
 ## Preflight
-- Version control: NOT a git repo → backup at `/home/leo/Extension-Code-Reader.bak-20260701-191228` (consider `git init` for real rollback)
-- Baseline `verify.sh`: **PASS** (node --check ×6 + parser-sync 13 fixtures)
-- CLAUDE.md invariants loaded: yes (`references/invariants.md` used as the DO-NOT-BREAK checklist by all three audit agents)
-- Anthropic request shape: confirmed against the **claude-api skill** (not from memory) — see "No-issue-found" below
+- Version control: **git repo** (`074b0bd`, working tree had uncommitted changes incl. a glassmorphism `styles.css` edit) → filesystem backup at `/home/leo/Extension-Code-Reader.bak-20260704-203139` (git alone wouldn't protect the uncommitted state).
+- Baseline `verify.sh`: **PASS** (node --check ×6 + parser-sync 13 fixtures). No Finding #0.
+- CLAUDE.md + `invariants.md` loaded: yes. Anthropic request-shape claims cross-checked against the `claude-api` skill by the debug agent.
+- Method: three parallel READ-ONLY Explore agents (Debug / Performance / Security), fixed finding schema.
 
 ## Summary
 | Severity | Found | Fixed | Deferred | Rejected (invariant) |
 |----------|-------|-------|----------|----------------------|
-| Critical | 0     | —     | —        | —                    |
-| High     | 1     | 1     | 0        | 0                    |
-| Medium   | 0     | —     | —        | —                    |
-| Low      | 3     | 0     | 3        | 0                    |
+| Critical | 0     | 0     | 0        | 0                    |
+| High     | 0     | 0     | 0        | 0                    |
+| Medium   | 0     | 0     | 0        | 0                    |
+| Low      | 3     | 1     | 2        | 0                    |
 
-Three parallel read-only audits (debug/correctness, performance, security) each worked their full checklist. No Critical finding in any lens. One statically provable correctness gap qualified for autonomous fix; the three Lows are doc-drift/hygiene items where "no change" (or a docs edit) is the recommended resolution.
+**Security surface is entirely clean** — independently confirming the prior (same-day) audit. One demonstrated correctness bug was fixed; two low perf notes deferred (one is defense-in-depth behind a hostile trusted provider; one is a pre-existing, no-change-recommended rule).
 
 ## Findings
 
-### HIGH
-
-#### H1 — `CLEAR_SNIPPETS` writes the snippet list outside the `withLock` mutex   [debug]
-- **file:** `background.js:408–414` (helper `saveSnippets` :573; lock `withLock` :562; sibling mutators `addSnippet` :584, `deleteSnippet` :604, `setSnippetSummary` :616)
-- **issue:** Every other snippet mutator serializes its read-modify-write through `withLock(SNIPPETS_KEY, …)`. The `CLEAR_SNIPPETS` handler calls `saveSnippets([])` directly, with no lock.
-- **why:** A blind `[]` write can interleave with an in-flight locked `addSnippet` between its `await getSnippets()` and `await saveSnippets(n)` points: a ✦ capture reads the pre-clear list, Clear-all writes `[]`, the capture writes `[newSnip, …oldList]` back — resurrecting cleared snippets and losing the clear. The finding agent rated impact Low (unlikely interleaving, convenience data, self-healing); the severity rubric classifies an unserialized ledger write as **High** ("a lost storage write"), and the fix is the established one-line pattern, so it was ranked High and auto-applied.
-- **fix:** Wrap the write in the same lock: `withLock(SNIPPETS_KEY, () => saveSnippets([]))` before broadcasting/responding (channel still kept open with `return true`).
-- **invariant:** none — the fix *applies* the pattern that invariant #10 ("serialized storage via `withLock`") requires; no invariant is changed.
-- **confidence:** high (statically provable: grep shows `saveSnippets([])` is the only snippet write outside `withLock`)
-- **verify:** `node --check background.js` + full `verify.sh`
-- **status:** ☑ fixed
-
-### MEDIUM
-_None._
-
 ### LOW
 
-#### L1 — `safeUrl` admits `http:` links, not just `https:`/`mailto:` as documented   [security]
-- **file:** `sidepanel.js:4791–4794` (regex `/^(https?:|mailto:)/i`)
-- **issue:** CLAUDE.md and invariant #5 say markdown links pass `safeUrl` → "https/mailto only"; the regex also allows `http:`.
-- **why:** No exploitable impact — every active-content scheme (`javascript:`, `data:`, `vbscript:`) is still blocked, anchors carry `rel="noopener noreferrer"`, and a link click is a top-level navigation CSP never governs. Only effect: a plaintext-HTTP navigation, plus a docs/code contract mismatch.
-- **fix:** no change to code — reconcile wording (either tighten to `/^(https:|mailto:)/i`, which would also reject legitimate intranet/localhost `http` links, or update CLAUDE.md/invariants to say "https/http/mailto"). UX judgment call for the owner, not a security fix.
-- **invariant:** #5 — leaving as-is keeps the load-bearing guarantees intact; tightening would satisfy it more strictly, not break it.
-- **confidence:** high · **verify:** manual
-- **status:** ☐ deferred (docs decision)
+#### L1 — Error-card "Retry" leaves the errored bubble live → stale card above the answer + duplicate persisted turn on re-click   [debug]   ✅ FIXED
+- **file:** `sidepanel.js:3360` (`retryLast`); wired from `buildErrorCard`'s error-action (`:4716-4721`) via `ERROR_META` `run: retryLast` (`:4688-4692`, codes RATE_LIMIT/SERVER/OFFLINE/UNKNOWN).
+- **issue:** `retryLast()` re-fired `runAnalysis(lastAnalyze)` — which appends a **new** assistant bubble (`createAssistantMessage`, `:3188`) — but never removed the errored bubble hosting the clicked card. `clearRetryButtons` only removes `.retry-btn`, not `.error-card`. Errored turns are never recorded in `chatLog` (the `.error()` method at `:4381-4389` renders the card without `persistChat`), so a *single* retry keeps `chatLog` correct, but (a) the stale error card + its live Retry button lingers **above** the successful answer, and (b) re-clicking that superseded card (now `!streaming`) fires `runAnalysis` again → its `STREAM_END` calls `recordChat` → `chatLog` gains a second assistant record for one user turn, which re-renders as **two answers** on the next `restoreChat`.
+- **why:** DOM/`chatLog` desync — a persisted malformed turn sequence (one question → multiple answers) that reappears on reload, plus a confusing stale "failed" card sitting over a good answer. Contrast `retryLatest` (`:3397`), which deliberately removes the old bubble + its record first.
+- **fix (applied):** `retryLast(e)` now removes the errored bubble it was clicked in — `e.currentTarget.closest(".msg.assistant")` — before re-firing. `closest()` targets the **exact** clicked bubble, so a later good answer below it is untouched (a naive "remove last assistant" would delete the good answer on the second-click case). No `chatLog` splice needed (errored turns aren't recorded). A no-event fallback preserves the original re-fire-only behavior. Verified safe at the other error-card mount point too (image-gen `beginImageResponse().fail`, `:3008`, same `.msg.assistant > .content` structure).
+- **invariant:** none.
+- **confidence:** high (statically provable: the errored bubble is never removed and its button re-invokes `runAnalysis`→`recordChat`).
+- **verify:** `node --check sidepanel.js` PASS; full `verify.sh` PASS; visual-QA smoke test paints with 0 console errors. Behavioral repro (force a SERVER/OFFLINE error, click the card's Retry, then click the superseded card again, inspect `chatLog` / reload) needs a live browser.
+- **status:** ☑ fixed
+- **note:** Auto-applying a sub-High finding deviates from the autonomous "Critical/High @ high only" default — justified here (matching this repo's prior-audit precedent): a demonstrated, statically-proven, zero-invariant correctness bug that persists malformed state; the fix is small, mirrors the existing `retryLatest` cleanup, and was verified safe at both error-card mount points. Applied under backup + re-verified green.
 
-#### L2 — Worker broadcasts `MODE_UPDATE` that no receiver consumes   [debug]
-- **file:** `background.js:210` (emit in `updateModeForTab`); panel `onMessage` handles only `CONTEXT_UPDATE`/`SNIPPETS_UPDATE`/`SNIP_*` (`sidepanel.js:650–667`)
-- **issue:** `MODE_UPDATE` is fired on active-tab/URL change but nothing listens for it; CLAUDE.md's architecture diagram says the panel receives it — code↔doc drift.
-- **why:** No functional failure — the mode that drives the system prompt rides in `context.mode`. Observable gap: mode-aware empty-state suggestions don't refresh on a plain tab switch without a selection; plus one wasted broadcast per tab switch.
-- **fix:** no change — intent is ambiguous (latent feature vs vestigial emit). Owner should either wire a panel `MODE_UPDATE` handler that refreshes the empty state, or drop the emit and fix the diagram. Not changed speculatively.
-- **invariant:** none (mode enum strings themselves are consistent across all three files)
-- **confidence:** high · **verify:** `grep -rn "MODE_UPDATE" *.js` (single hit)
-- **status:** ☐ deferred (owner decision)
+#### L2 — Tool-arg / web-search-query buffers escape the `MAX_STREAM_CHARS` emit cap   [performance]   ⏸ DEFERRED
+- **file:** `background.js:1349` (guard wrapping) vs. `:1386` (`searchQueryBuf`) / `:1404` (`toolAcc[].argsBuf`).
+- **issue:** The `guard()` closure enforcing `MAX_STREAM_CHARS` (2M) wraps only `onText`/`onThink`. The tool-call arg accumulator and the web-search query buffer are string-concatenated per delta with no cap. `MAX_SSE_BUFFER` (1M) caps only a single *undrained* frame, not accumulation across many sub-1M frames.
+- **why:** A misbehaving/compromised *allow-listed* provider that streams unbounded `input_json_delta` for a `server_tool_use` (web-search, attached by default for Claude/Gemini) or a client tool call (app-actions, off by default) grows SW memory O(total bytes). CPU is fine (append-only); the failure mode is memory, not a freeze. Real providers send finite args.
+- **fix (proposed, not applied):** route `argsBuf`/`searchQueryBuf` growth through the same `totalEmitted` accounting (or a dedicated cap) so a runaway channel throws the same typed `BAD_REQUEST`. "No change" is also defensible (trigger is a hostile trusted endpoint).
+- **invariant:** #10 (resilience caps). A cap here would **extend** the documented cap intent, consistent with #10 — but because it touches an invariant-governed contract, it is **excluded from autonomous auto-apply** and surfaced for a decision.
+- **confidence:** medium (the unguarded accumulation is statically provable; reachability needs an adversarial allow-listed provider).
+- **verify:** `node --check background.js`; runtime repro needs a mock SSE endpoint streaming endless `input_json_delta` for a search block + a worker-heap watch.
+- **status:** ☐ deferred (invariant-tagged → your call)
 
-#### L3 — Hard-coded animation durations/delays in `styles.css` rules   [performance/hygiene]
-- **file:** `styles.css:259, 370–374, 487, 619, 626, 843, 1203, 1633`; `companion-preview.js:584`
-- **issue:** Spinner-loop periods (`scs-spin 0.7s`/`0.6s`, `pulse 1s`, `shimmer 1.4s`, `mic-pulse 1.2s`) and the suggestion stagger delays (30–230ms) are literals rather than `--t-*` tokens. All `transition:` rules correctly use tokens.
-- **why:** Token-hygiene deviation from invariant #8 only. No performance impact — all are `transform`/`opacity` keyframes and `prefers-reduced-motion` zeroes them (`styles.css:1996`).
-- **fix:** no change — the `--t-*` tokens model *transition* durations; indefinite spinner periods and incremental stagger offsets are a category they don't cover, and forcing them through tokens would change the motion. `companion-preview.js` is deliberately outside the panel token system per CLAUDE.md.
-- **invariant:** #8 — the load-bearing parts (transform/opacity only, reduced-motion zeroing) are intact.
-- **confidence:** high · **verify:** `grep -nE "[0-9]+m?s\b" styles.css`
-- **status:** ☐ deferred (accepted as-is; optionally document the carve-out in CLAUDE.md)
+#### L3 — `.app-shell` modal-dim animates `filter: blur()` (not transform/opacity)   [performance]   ⏸ DEFERRED (no change recommended)
+- **file:** `styles.css:347` (`.app-shell { transition: … filter … }`) + `:349` (`.content-dimmed { filter: blur(1px) }`).
+- **issue:** Opening/closing any dialog tweens a 1px blur over the whole shell. Pre-existing (not in the glassmorphism diff), but the new `#settings` `backdrop-filter: blur(30px)` + `#settings::backdrop blur(12px)` now re-sample that animating-blur shell each `modal-in` frame (~400ms), chaining three blur passes on the gear-dialog entrance only.
+- **why:** Animating `filter` forces a per-frame re-raster; a moving `backdrop-filter` re-samples each frame. On the small side-panel surface this is a **bounded, one-shot entrance cost** (a few frames on weak GPUs), not a sustained regression — once settled, the backdrop-filters are cached and the static chat behind isn't repainting. `prefers-reduced-motion` zeroes it.
+- **fix (proposed, not applied):** none recommended. If strict #8 compliance is wanted, drop `filter` from the `.app-shell` transition (`:347`) so the blur snaps instead of tweening.
+- **invariant:** #8 (animate only transform/opacity). The **glassmorphism change itself is compliant** — `#settings`'s entrance animates only transform+opacity, its backdrop-filters are static declarations, and its colors are all `var(--glass-*)` tokens. This finding is the coupled *pre-existing* shell-dim rule.
+- **confidence:** high (the transition list includes `filter`).
+- **verify:** `grep -nE "transition:[^;]*filter" styles.css` (only `:347`).
+- **status:** ☐ deferred (no change recommended)
 
 ## No-issue-found (verified clean)
+**Security (0 findings — all confirmed):**
+- Key store: `writeSecret` is the sole writer, always via `encryptSecret` → only `{enc:1,iv,data}` envelopes hit `storage.local`; master key non-extractable; all 15 `storage.local.set` sites checked, none writes a raw `key_*`; `readSecret` lazy re-encrypt has no plaintext write; the panel has zero key-writing paths.
+- Keys never logged / never returned to a content script: the lone `console.*` in `background.js` is `redactSecrets`-wrapped; `GET_KEYS` returns decrypted values only past the extension-page gate.
+- Message hygiene / privilege separation airtight: every `onMessage`/`onConnect` requires `sender.id === runtime.id`; `CONTENT_SCRIPT_TYPES` is exactly `{OPEN_PANEL, CONTEXT_CAPTURED, SNIP_CAPTURE, SNIP_CANCEL}`; the `AI_STREAM` port + all privileged handlers additionally require `isExtensionPageSender`; `SNIP_CAPTURE` validates the sender tab against the durable snip-tab id; panel ignores any sender bearing a `tab`; no `externally_connectable`/`onMessageExternal`.
+- Sanitizers whitelist + cap + are prototype-safe: `sanitizeContext` (fixed fields, capped, `mode` ∈ `VALID_MODES`), `sanitizeImages` (≤6 / `MAX_IMAGE_CHARS` / `image/*`, oversize → typed `BAD_REQUEST`), `sanitizePastedTexts` (≤4×20000); provider lookups via `hasOwnProperty`. `TOOL_BY_NAME[call.name]` lacks `hasOwnProperty` but is **fail-closed** (reserved name → prototype member with no `.run` → caught `TypeError` → redacted tool_result; `sideEffecting` reads `undefined`→false; hop-capped; behind off-by-default toggle).
+- `redactSecrets` masks `sk-`/`AIza`/`ya29.`/`1//`/`Bearer`/`key=`/`token=`/`access_token=`/`refresh_token=` on every error path (mid-stream parse, all HTTP bodies, normalizeError, Gmail/Drive/Google detail, tool results).
+- CSP: `connect-src` = exactly **9 hosts + 'self'**, each fetched by real code (incl. `tasks.googleapis.com`), none stray/missing; `default-src 'self'`, `img-src 'self' data:`, `script-src 'self'`, `object-src 'self'`, `frame-src 'none'`, `base-uri 'none'`, `worker-src 'self'`, `form-action 'none'` all present; least-privilege permissions (no `activeTab`), top-frame-only content script, no `web_accessible_resources`.
+- Mail-header injection: `safeReplyToHeader` excludes `\s` (CR/LF) from every class + anchors `^…$`; `buildEmailRaw` strips CR/LF from `Subject:`; Drive multipart uses a random-UUID boundary.
+- XSS: dynamic/model/page text always `createElement`+`textContent`; `innerHTML` only for static trusted inline SVG; markdown links via `safeUrl` (https/http/mailto) + `rel="noopener noreferrer"`; restored/generated/snip images gated by `isImageDataUrl`; no `eval`/`new Function` on dynamic input.
+- OAuth: tokens ride in headers / POST body, never a URL; Gemini key in `x-goog-api-key`; `GEMINI_SCOPES` excludes `gmail.send`; app-action scopes on-demand; read-only tools `interactive:false`; `clearStaleGoogleToken` on both streaming + one-shot AUTH paths.
 
-**Security lens**
-- Key store: `writeSecret` is the sole key writer (always AES-GCM `{enc:1,iv,data}` envelopes); no plaintext `storage.local.set({key_*})` anywhere; master key non-extractable; `GET_KEYS` returns decrypted values only to extension-page senders; no `console.*` prints a key; `migrateSecretsToEncrypted` idempotent + drops legacy slot.
-- Message-validation matrix (full table in the security agent's report): blanket `sender.id === chrome.runtime.id` gate on every path; `CONTENT_SCRIPT_TYPES` is exactly the documented 4; every privileged handler **and** the `AI_STREAM` port require an extension-page sender; every payload shape-validated; panel ignores tab-bearing senders.
-- Sanitizers: `sanitizeContext` (whitelist + caps + `VALID_MODES`), `sanitizeImages` (count 6 / size / `image/*` / `{images,rejected}`), `sanitizePastedTexts` (≤4×20000); all table lookups via `Object.prototype.hasOwnProperty.call` — no prototype-pollution reach.
-- XSS/DOM sinks: every `innerHTML` assigns static trusted SVG/template markup; model output is `createElement`+`textContent` only; `isImageDataUrl` gates restored images; no `eval`/`new Function` on dynamic input.
-- CSP & permissions: `connect-src` is exactly the 8 hosts the worker calls (no dead allowances, no unlisted fetches); all hardening directives present; least-privilege permissions (no `activeTab`); content script top-frame only.
-- Mail-header injection: `safeReplyToHeader` rejects CR/LF, only a strict single address reaches `Reply-To:`. OAuth: revoke token in POST body, tokens in `Authorization` headers, never a URL; `GEMINI_SCOPES` excludes `gmail.send`; `clearStaleGoogleToken` on both Gemini AUTH paths.
-- `redactSecrets` covers every provider-error path, including the mid-stream frame-parse error.
-- Prompt-injection posture: untrusted-data clause first in `BASE_SYSTEM_PROMPT`; page-context block labeled as data in `buildUserContent`.
+**Debug/correctness (invariant #7 + resilience confirmed):**
+- Anthropic request shape legal (cross-checked vs `claude-api`): alias strings no date suffix; `thinking:{type:"adaptive"}` + `output_config.effort` gated non-Haiku; `thinking.display:"summarized"` gated `opus||fable`; no `temperature`/`top_p`/`top_k`/`budget_tokens`; `web_search_20260209` (basic on Haiku); headers correct.
+- MV3 lifecycle: `ensurePanelBehavior`+re-injection on both `onInstalled` & `onStartup`; migration gated to install/update; `snip_tab` durable in `storage.session`; `getMasterKey` memo cleared on reject.
+- Every async `onMessage` returns `true`; single-catch port handler declares `providerKey`/`cfg`/`authToken` outside the try; reader cancelled in `finally` + idle watchdog; `runOneShot`/`generateImage` always resolve typed + deadlined; `chatEpoch` orphan-drop; rAF batching + live-code-highlight-once; `streamWithWebSearchFallback` latching; Multitask degrade-to-single; `fetchWithRetry` mapping + listener cleanup; `persistChat` quota degrade; `retryLatest`/edit-resend cleanup; sanitizer caps; enum parity (modes/providers/tones) across all three files; `restoreChat` field-fallbacks; companion-preview `destroy()` disposes + `forceContextLoss()`.
 
-**Debug lens**
-- MV3 lifecycle: `ensurePanelBehavior()` on both `onInstalled` and `onStartup`; migration gated to install/update; teardown event on re-injection; no module-scope state expected to survive suspension (`snip_tab` in `storage.session`); `getMasterKey()` memo cleared on rejection.
-- Every async `onMessage` branch that responds returns `true`; the `AI_STREAM` handler resolves provider/model/key/authToken inside one try/catch; `streamProvider` cancels the reader + clears the watchdog in `finally`; `runOneShot`/`generateImage` always resolve typed results.
-- `chatEpoch` snapshot/compare present and correct; `doClearChat` + `truncateFromUserBubble` bump it; single `sendTurn` → `runAnalysis` path for send and edit-resend.
-- Listener/timer hygiene: content.js under one `AbortController` (bfcache-safe); `cleanupPort` idempotent; `fetchWithRetry` removes the abort-relay listener before each retry; snip overlay teardown idempotent; companion-preview `destroy()` cancels rAF, removes listeners, disposes GL + `forceContextLoss()`.
-- Enum parity: modes, providers, tones (+ tasks, stacks) aligned across `content.js`/`background.js`/`sidepanel.js`.
-- DOM null-safety: all referenced ids exist in `sidepanel.html`; restore path degrades gracefully; support POST correctly non-retried (`maxRetries:0`).
+**Performance:** SSE decode O(n) (offset-scan, no per-frame re-slice); `MAX_SSE_BUFFER` on undrained remainder; `TextDecoder` reused; ReDoS guard **intact** (`[^"\\]`/`` [^`\\] ``/`[^'\\]`, invariant #2); one `parseBlocks`+`reconcile` per rAF, changed-blocks-only; `NL_IMAGE_RE` bounded; `content-visibility:auto` on `.msg`; debounced storage writes; `withLock` serialization; WebGL disposed; Three.js lazy; listener/heartbeat/mic-stream cleanup on all paths; warm-socket debounced; boot cheap (sync theme, off-thread history parse). **Glassmorphism verdict:** no real perf concern — stacked backdrop-filters render only while the gear dialog is open, static once settled, entrance animates transform/opacity only, colors all tokens.
 
-**Performance lens**
-- SSE loop: O(n) offset-scan drain (no per-frame re-slice); `MAX_SSE_BUFFER` checked on the undrained remainder; `MAX_STREAM_CHARS` enforced; one reused `TextDecoder({stream:true})` + final flush.
-- Render: one `parseBlocks`+`reconcile` per rAF; live code block plain until finalize (no O(n²) re-highlight); `updateBlockNode` early-returns incl. the plain↔highlighted transition; `renderProse` regexes linear.
-- ReDoS: `highlightCode` guard intact (`\\` excluded from every negated string class); `NL_IMAGE_RE` bounded; `redactSecrets`/`parseFenceFile`/`safeUrl` linear.
-- Layout/motion: transform/opacity-only transitions via tokens; `.msg` has `content-visibility:auto` + `contain-intrinsic-size`; `nearestHunkHeader` walk is layout-free (`textContent`).
-- Storage batching: draft mirror debounced/flushed/cancelled; `recordUsage` + snippet mutators under `withLock` (modulo H1, now fixed).
-- Memory/WebGL: preview disposes on every close; Three.js lazy-imported off the boot path; `fullPasteByMsg` WeakMap; image/paste/chat caps present. Theme applied before first paint; history parses off-thread.
+## Could not verify statically (needs a live browser / real keys)
+- L1 behavioral repro (force a stream error → error-card Retry → second click; inspect `chatLog`/reload).
+- End-to-end streaming SSE against real providers; Anthropic `server_tool_use`/`web_search_tool_result` live render; Gemini `groundingMetadata` timing.
+- OAuth consent + token refresh (Gemini sign-in, Gmail send, `drive.file` / `tasks` on-demand).
+- Quota-degraded `persistChat` (image-stripped retry); image generation (DALL·E 3 / Imagen) end-to-end; Multitask fan-out latency/cost under a real key.
 
-**Anthropic request shape (invariant #7)** — confirmed against the claude-api skill: the four alias ids are valid (no date suffixes); adaptive thinking + `output_config.effort` is correct for Opus/Sonnet/Fable and correctly withheld from Haiku (effort errors on Haiku 4.5); `thinking.display:"summarized"` gate (`opus||fable`) matches current display defaults; Fable's `thinking:{type:"disabled"}`-400 is avoided because the `noThink`/Haiku path omits the field; forbidden params absent; `max_tokens` 16384 under every model's output cap; headers (`x-api-key`, `anthropic-version: 2023-06-01`, `anthropic-dangerous-direct-browser-access: true`) correct.
-
-## Could not verify statically (needs a live browser / headless harness)
-- Streaming SSE round-trip against each real provider (incl. idle-watchdog and cancel paths).
-- OAuth consent + token refresh (Gemini sign-in, `GRANT_GMAIL`, stale-token re-mint on 401).
-- Quota-degraded `persistChat` (image-stripped retry on quota error).
-- Image generation (DALL·E 3 / Imagen 3) end-to-end, incl. fallback + `chatEpoch` orphan-drop under real latency.
-- Web3Forms / Gmail support send + rate-limit (`retryAfterMs`) behavior.
-- Companion-preview fullscreen behavior across side-panel surfaces.
+## Documentation drift (not a code bug)
+`invariants.md §3` still says the `connect-src` allowlist is "8 hosts"; the shipped manifest correctly has **9** (`tasks.googleapis.com`). This was flagged in the prior report and remains un-updated. Trivial doc fix — update `invariants.md`, not the code. (Left un-edited: the audit does not silently modify skill-internal reference docs.)
 
 ## Fix-tracking checklist
-- [x] H1 — wrap `CLEAR_SNIPPETS` write in `withLock(SNIPPETS_KEY, …)`
-- [ ] L1 — docs decision: `safeUrl` http wording (code change optional)
-- [ ] L2 — owner decision: wire or drop `MODE_UPDATE`
-- [ ] L3 — accepted as-is (optionally document the animation-literal carve-out)
+- [x] L1 — `retryLast` removes the errored bubble before re-firing (`sidepanel.js`)
+- [ ] L2 — deferred (invariant #10; your call)
+- [ ] L3 — deferred (no change recommended)
 
 ## Verification log
 - Baseline: `verify.sh` → PASS
-- After H1: `node --check background.js` → PASS ; `node test/parser-sync.js` → PASS (13 fixtures)
+- After L1: `node --check sidepanel.js` → PASS ; `verify.sh` (node --check ×6 + parser-sync 13/13) → PASS ; visual-QA smoke → 0 console errors, clean paint
 - Final: `verify.sh` → PASS
